@@ -286,3 +286,12 @@ button.top-pill { cursor: pointer; }
   font: 700 10px var(--pixel-font); }
 .prop-tip em { font-style: normal; font-size: 8px; color: var(--cyan); }
 .prop-tip.sub { border-color: #c96f4a; color: #f0b496; font-size: 8px; padding: 2px 6px; }
+
+/* ---------- M1: bridge link + agent speech ---------- */
+.top-mode.online { color: var(--green); }
+.top-mode.connecting { color: var(--amber); }
+.top-mode.offline { color: var(--red); }
+.agent-tag-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.agent-speech { max-width: 220px; white-space: normal; padding: 5px 8px; border-radius: 8px 8px 8px 2px;
+  background: rgba(236, 242, 247, .95); color: #16212f; font: 10px/1.35 'Segoe UI', system-ui, sans-serif;
+  box-shadow: 0 4px 14px #0008; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

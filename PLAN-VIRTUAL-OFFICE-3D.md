@@ -215,21 +215,43 @@ Estimasi untuk 1 developer full-time. Tiap milestone punya *Definition of Done* 
 - **DoD:** Bos bisa jalan klik-ke-lantai di 3D, teleport 1–9 tepat ke ruang yang benar, 60 FPS di laptop target,
   simulasi demo 3 jalur tetap berjalan di mode mock.
 
-### M1 — `leadngrow-bridge` + event nyata (5–7 hari)
-- [ ] Buat `leadngrow/bridge/` (FastAPI + `uvicorn` + `httpx` + `sqlite3`/SQLModel), port 8090.
-- [ ] State machine kampanye (T1→T9, cabang revise/reject) + tabel SQLite; pindahkan logika `approval_gate`
-      ke sini (perbaiki `CAMPAIGN_STORE` in-memory).
-- [ ] Klien Hermes: `POST /v1/runs` dengan instruksi tahap + `GET /v1/runs/{id}/events` (SSE) → mapper ke
-      `OfficeEvent`. Gunakan header `Authorization: Bearer $API_SERVER_KEY`.
-- [ ] Tool deterministik dipanggil langsung dengan meng-import modul skill (`calc_margin.py`, `pdca_metrics.py`)
-      — tidak lewat LLM.
-- [ ] WS `/bridge/ws`: kirim `snapshot` saat connect, lalu stream event; heartbeat 30 dtk; reconnect di klien.
-- [ ] Frontend: `hermesClient.ts` → `officeClient.ts` dengan dua implementasi (`MockTransport` = simulasi lama,
-      `BridgeTransport` = WS+REST). Store hanya punya satu reducer `applyEvent(e)`.
-- [ ] Vite proxy: `/bridge` → `http://localhost:8090` (ws: true). Hapus proxy `/v1` & `/ws` lama dari browser.
-- [ ] Config Hermes: pindahkan key ke `.env`, ganti model ke yang terbaru di OpenRouter, CORS cukup bridge.
-- **DoD:** Klik "Generate & Jalankan" di papan tulis → kampanye nyata dibuat di SQLite, agent bergerak sesuai event
-  run Hermes, berhenti di T6, Setujui dari meja Bos → lanjut sampai T9. Restart bridge → state tetap ada.
+### M1 — `leadngrow-bridge` + event nyata (5–7 hari) — ✅ selesai 22 Nov 2026
+**Temuan spike (gateway v0.21.1):** `POST /v1/runs` → 202 `{run_id}`; SSE `/v1/runs/{id}/events` mengirim
+`message.delta`, `reasoning.available`, `tool.started/completed`, `approval.request`, `run.completed/failed/cancelled`.
+⚠️ **Toolset `leadngrow-core` tidak termuat** di gateway: Hermes menjawab "tool `calc_margin` tidak tersedia",
+lalu menghitung manual dengan `execute_code`. Satu run ≈ 28 ribu token input (prompt toolset bawaan).
+Ini membuktikan tool deterministik harus dipanggil langsung oleh bridge.
+
+- [x] `bridge/` (FastAPI + uvicorn + httpx + sqlite3, tanpa dependensi baru: memakai venv Hermes), port 8090.
+- [x] State machine T1→T9 di `bridge/pipeline.py`, cabang reject (diskon > 30% / margin < target di T5) dan
+      revise (kembali ke T3 dengan catatan wajib). T6 tidak memblokir coroutine: status
+      `PAUSED_FOR_HUMAN_VALIDATION` disimpan dan `decide()` memulai run baru → aman saat restart.
+- [x] SQLite `bridge/data/leadngrow.db` (campaigns + event log). `resume_all()` melanjutkan kampanye yang
+      sedang berjalan saat bridge mati.
+- [x] Klien Hermes `bridge/hermes.py` (`/v1/runs` + SSE). Dipakai untuk T3 (strategi JSON, `HERMES_STAGES=3`,
+      bisa `2,3`). Delta teks di-batch → `agent.message` (gelembung bicara di atas agent). Gagal/timeout →
+      fallback ke template `generate_campaign` dan `run.error` dilaporkan.
+- [x] Tool langsung dari `hermes-profile/skills/*.py` (kini disalin ke repo dari profil AppData):
+      `calc_margin`, `pdca_metrics`, `scraper` (mock), `generate_campaign`. `calc_margin` sendiri diam-diam
+      memotong diskon ke 30% → batas 30% ditegakkan bridge **sebelum** memanggilnya.
+- [x] REST: `GET /bridge/health|snapshot`, `POST /bridge/campaigns`, `POST /bridge/campaigns/{id}/decision`
+      (validasi server: 409 bila tidak PAUSED, diskon > 30, margin < 20, revisi tanpa catatan),
+      `POST /bridge/demo`, `POST /bridge/tools/calc_margin`. WS `/bridge/ws`: `snapshot` lalu event, ping 25 dtk.
+- [x] Frontend `services/officeClient.ts`: mode `mock` (simulasi lama) / `bridge` (`VITE_OFFICE_MODE=bridge`),
+      reconnect dengan backoff, status link di top bar. `store.applyOfficeEvent()` satu reducer.
+      Dialog Approval, Strategi, Upload "Kirim ke Stage 1", Meteran Margin, tombol Demo → `officeClient`.
+      `hermesClient.ts` tinggal mock; proxy Vite hanya `/bridge` (browser tidak pernah menyentuh Hermes).
+- [x] Tes: 9 unittest (`python -m unittest discover -s bridge/tests -t .`) — pass/reject/revise, validasi
+      keputusan, restart, urutan agent, REST + WS.
+- [x] E2E nyata (22 Nov): kampanye → Hermes membuat strategi JSON → T5 net margin 29,5% → berhenti di T6 →
+      SETUJUI dari dialog → T7–T9 → DONE; restart bridge → data tetap, frontend tersambung ulang.
+- [ ] **Belum (butuh keputusanmu, menyentuh instalasi Hermes di AppData):** pindahkan key dari `config.yaml` ke
+      `.env`, ganti model `anthropic/claude-3.5-sonnet`, perbaiki pemuatan plugin `leadngrow-tools`, dan
+      pertimbangkan menonaktifkan toolset `terminal`/`code_execution`/`browser` untuk platform `api_server`
+      (saat ini aktif dengan `approval_mode: never`).
+- Catatan: agent menunjukkan status/tool/teks Hermes secara langsung, tetapi belum berjalan antar-ruang
+  membawa map kampanye — itu bagian M2. Aset T7, publish T8, dan angka PDCA T9 masih placeholder/demo
+  (diberi label di UI & payload).
 
 ### M2 — Office 3D ala Claw3D (7–10 hari)
 - [ ] Interior per ruang (low-poly, instanced): meja, kursi, monitor bercahaya, rak server, brankas, papan tulis,
@@ -315,18 +337,21 @@ leadngrow/
 
 ---
 
-## 6. Cara Menjalankan (target setelah M1)
+## 6. Cara Menjalankan (setelah M1)
 
+Tiga proses, masing-masing di terminal sendiri:
 ```powershell
-# 1. Hermes gateway (profil leadngrow, :8080)
-hermes --profile leadngrow gateway
-# 2. Bridge (:8090)
-cd C:\Users\Hi\leadngrow\bridge; uvicorn app:app --port 8090 --reload
+# 1. Hermes gateway profil leadngrow (:8080) — seperti biasa kamu jalankan
+# 2. Bridge (:8090), dari root repo
+cd C:\Users\Hi\leadngrow; python -m uvicorn bridge.app:app --port 8090
 # 3. Frontend (:5173)
 cd C:\Users\Hi\leadngrow\frontend; npm run dev
 ```
-`.env.local` frontend: `VITE_OFFICE_MODE=bridge` (atau `mock` untuk demo tanpa backend).
-`.env` bridge: `HERMES_URL=http://localhost:8080`, `API_SERVER_KEY=…` (sama dengan Hermes).
+- `frontend/.env.local`: `VITE_OFFICE_MODE=bridge` (atau hapus/`mock` untuk demo tanpa backend).
+- `bridge/.env` (lihat `bridge/.env.example`): `HERMES_URL`, `API_SERVER_KEY` (sama dengan key Hermes),
+  `HERMES_STAGES`, `STAGE_DELAY`. Bila `API_SERVER_KEY` kosong, bridge membaca key dari `config.yaml`
+  profil Hermes dan mencatat peringatan.
+- Tes bridge: `python -m unittest discover -s bridge/tests -t .`
 
 ---
 

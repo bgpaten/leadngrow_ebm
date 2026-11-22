@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_HERMES_MODE?: 'mock' | 'live'
-  readonly VITE_HERMES_URL?: string
+  /** 'bridge' = use leadngrow-bridge on /bridge; anything else = local mock simulation */
+  readonly VITE_OFFICE_MODE?: 'mock' | 'bridge'
 }
 interface ImportMeta { readonly env: ImportMetaEnv }

@@ -1,7 +1,6 @@
 import { useOffice, AGENT_SEEDS } from './store'
 import { ROOMS } from './map'
-import { runSimulation } from './simulation'
-import { HERMES_MODE } from '../services/hermesClient'
+import { officeClient, OFFICE_MODE } from '../services/officeClient'
 import { cn } from '@/lib/utils'
 
 const STATE_COLOR: Record<string, string> = {
@@ -17,6 +16,8 @@ export function TopNav() {
   const simRunning = useOffice(s => s.simRunning)
   const clock = useOffice(s => s.clockMinutes)
   const pending = useOffice(s => s.campaigns.filter(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION').length)
+  const link = useOffice(s => s.link)
+  const addTerminal = useOffice(s => s.addTerminal)
   const hh = String(Math.floor(clock / 60) % 24).padStart(2, '0')
   const mm = String(clock % 60).padStart(2, '0')
 
@@ -34,10 +35,13 @@ export function TopNav() {
         {tabs.map(t => <button key={t.label} className={cn('top-tab', t.active && 'active')} onClick={t.onClick}>{t.label}</button>)}
       </nav>
       <div className="top-status">
-        <span className="top-mode" title="Mode koneksi Hermes">{HERMES_MODE === 'live' ? '● LIVE' : '○ MOCK'}</span>
+        <span className={cn('top-mode', link)} title={OFFICE_MODE === 'bridge' ? 'leadngrow-bridge (/bridge)' : 'Simulasi lokal tanpa backend'}>
+          {link === 'mock' ? '○ MOCK' : link === 'online' ? '● BRIDGE' : link === 'connecting' ? '◌ MENGHUBUNGKAN' : '✕ BRIDGE OFFLINE'}
+        </span>
         <span className="top-clock">{hh}:{mm}</span>
         <button className="top-pill" title="Kampanye menunggu persetujuan" onClick={() => setDialog({ kind: 'approval' })}>⚑ {pending} APPROVAL</button>
-        <button className="top-sim" disabled={simRunning} onClick={runSimulation}>{simRunning ? 'RUNNING…' : '▶ DEMO 3 JALUR'}</button>
+        <button className="top-sim" disabled={simRunning || link === 'offline'}
+          onClick={() => officeClient.runDemo().catch(e => addTerminal(`demo gagal: ${e.message}`, 'err'))}>{simRunning ? 'RUNNING…' : '▶ DEMO 3 JALUR'}</button>
         <span className="top-avatar" title="Bos / Pimpinan">👔</span>
       </div>
     </header>
@@ -84,7 +88,7 @@ export function RightPanel() {
   const quests = useOffice(s => s.quests)
   const setDialog = useOffice(s => s.setDialog)
   const toggleSplit = useOffice(s => s.toggleSplit)
-  const tasks = quests.filter(q => q.kind === 'task')
+  const waiting = useOffice(s => s.campaigns.filter(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION').length)
 
   return (
     <aside className="side-activity glass">
@@ -101,7 +105,7 @@ export function RightPanel() {
         ))}
       </div>
       <div className="quest-hud">
-        <div className="quest-hud-header">QUEST LOG <span className="quest-count">{tasks.length} menunggu Bos</span></div>
+        <div className="quest-hud-header">QUEST LOG <span className="quest-count">{waiting} menunggu Bos</span></div>
         <div className="quest-hud-list">
           {quests.slice(0, 10).map(q => (
             <button key={q.id} className={cn('quest-item', q.kind)}

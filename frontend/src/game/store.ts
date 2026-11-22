@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
+  OfficeEvent, LinkStatus,
 } from './types'
 import { ROOMS, getRoom } from './map'
 
@@ -54,6 +55,8 @@ export interface OfficeState {
   /** Tile the 3D camera should glide to (bumped `seq` re-triggers the same tile). */
   cameraFocus: { x: number; y: number; seq: number } | null
   clockMinutes: number
+  /** Connection to leadngrow-bridge ('mock' = local simulation only). */
+  link: LinkStatus
   dayNight: boolean
 
   setDialog: (d: DialogState) => void
@@ -69,6 +72,7 @@ export interface OfficeState {
   addQuest: (q: Omit<QuestLogItem, 'id' | 'time'>) => void
   addTerminal: (text: string, tone?: TerminalLog['tone']) => void
   applyEvent: (e: WsEvent) => void
+  applyOfficeEvent: (e: OfficeEvent) => void
   patchAgent: (id: string, patch: Partial<Agent>) => void
   patchCampaign: (id: string, patch: Partial<Campaign>) => void
   addEndpoint: (e: ApiEndpoint) => void
@@ -98,7 +102,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
   quests: [
     { id: 'q0', text: 'Selamat datang di kantor. Klik agent atau objek untuk berinteraksi.', time: now(), kind: 'info' },
   ],
-  terminal: [{ id: 't0', time: now(), text: 'Hermes mock client ready • 8 tools • WebSocket events active', tone: 'ok' }],
+  terminal: [{ id: 't0', time: now(), text: 'Office client siap · menunggu event', tone: 'ok' }],
   dialog: { kind: null },
   boss: { x: 20, y: 16 },
   bossPath: [],
@@ -110,6 +114,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
   reducedMotion: typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   cameraFocus: null,
   clockMinutes: 8 * 60 + 30,
+  link: 'mock',
   dayNight: true,
 
   setDialog: d => set({ dialog: d }),
@@ -144,6 +149,68 @@ export const useOffice = create<OfficeState>((set, get) => ({
         s.addQuest({ text: `Pemicu aktif: ${e.trigger}`, kind: 'warn' })
         break
       }
+    }
+  },
+  applyOfficeEvent: e => {
+    const s = get()
+    const agentName = (id: string) => s.agents.find(a => a.id === id)?.name ?? id
+    switch (e.type) {
+      case 'snapshot': {
+        const firstLoad = s.campaigns.length === 0 && !s.terminal.some(t => t.text.startsWith('bridge snapshot'))
+        set(st => ({
+          campaigns: e.campaigns,
+          agents: st.agents.map(a => {
+            const live = e.agents[a.id]
+            return live ? { ...a, state: live.state, currentCampaignId: live.campaignId, tool: live.tool } : a
+          }),
+        }))
+        const logs = e.events.filter((x): x is Extract<OfficeEvent, { type: 'log' }> => x.type === 'log')
+        if (firstLoad) logs.slice(-15).forEach(l => s.addTerminal(l.text, l.tone)) // reconnects don't replay
+        s.addTerminal(`bridge snapshot · ${e.campaigns.length} kampanye`, 'ok')
+        break
+      }
+      case 'campaign.upsert':
+        set(st => {
+          const i = st.campaigns.findIndex(c => c.id === e.campaign.id)
+          const campaigns = [...st.campaigns]
+          if (i >= 0) campaigns[i] = e.campaign; else campaigns.push(e.campaign)
+          return { campaigns }
+        })
+        break
+      case 'campaign.paused':
+        s.addQuest({ text: `Menunggu TTD Bos · ${e.title}`, kind: 'task', roomId: 6 })
+        break
+      case 'campaign.decided': {
+        const title = s.campaigns.find(c => c.id === e.campaignId)?.title ?? e.campaignId
+        const label = e.decision === 'approve' ? 'Disetujui & TTD' : e.decision === 'revise' ? 'Revisi diminta' : 'Ditolak'
+        s.addQuest({ text: `${label} · ${title}${e.notes ? ` — ${e.notes}` : ''}`, kind: e.decision === 'approve' ? 'success' : 'warn', roomId: 6 })
+        break
+      }
+      case 'agent.task': {
+        const prev = s.agents.find(a => a.id === e.agentId)
+        s.patchAgent(e.agentId, {
+          state: e.state, currentCampaignId: e.campaignId, tool: e.tool,
+          ...(e.state === 'idle' ? { speech: undefined } : {}),
+          ...(e.tool && e.tool !== prev?.tool ? { log: [...(prev?.log ?? []), `${e.tool} · ${e.campaignId ?? ''}`].slice(-20) } : {}),
+        })
+        break
+      }
+      case 'agent.message': {
+        const prev = s.agents.find(a => a.id === e.agentId)
+        const speech = ((prev?.speech ?? '') + e.text).slice(-160)
+        s.patchAgent(e.agentId, { speech, state: 'thinking' })
+        break
+      }
+      case 'tool.result':
+        s.addTerminal(`${agentName(e.agentId)} · ${e.tool}  ${e.ok ? '✓' : '✗'}  ${e.summary}`, e.ok ? 'ok' : 'err')
+        if (!e.ok) s.addQuest({ text: `DITOLAK tahap ${e.stage} · ${e.summary}`, kind: 'warn' })
+        break
+      case 'run.error':
+        s.addTerminal(`run.error ${e.campaignId ?? ''} ${e.message}`, 'warn')
+        break
+      case 'log':
+        s.addTerminal(e.text, e.tone)
+        break
     }
   },
   patchAgent: (id, patch) => set(s => ({ agents: s.agents.map(a => a.id === id ? { ...a, ...patch } : a) })),

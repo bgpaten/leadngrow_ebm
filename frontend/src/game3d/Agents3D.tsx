@@ -24,6 +24,8 @@ interface FigureProps {
   carrying: boolean
   isBoss?: boolean
   label: string
+  tool?: string | null
+  speech?: string
   onClick?: () => void
 }
 
@@ -32,7 +34,7 @@ interface FigureProps {
  * at a time; we damp the world position toward the target tile every frame
  * and derive walk animation + heading from the actual motion.
  */
-function Figure({ color, target, state, faceDesk, carrying, isBoss, label, onClick }: FigureProps) {
+function Figure({ color, target, state, faceDesk, carrying, isBoss, label, tool, speech, onClick }: FigureProps) {
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const armL = useRef<THREE.Group>(null)
@@ -117,8 +119,11 @@ function Figure({ color, target, state, faceDesk, carrying, isBoss, label, onCli
         {isBoss && <mesh geometry={GEO.cyl} material={mat('#ffd34d', { glow: 1.2, metal: 0.8 })} position={[0, 1.42, 0]} scale={[0.3, 0.12, 0.3]} />}
       </group>
       <Html position={[0, 1.75, 0]} center zIndexRange={LABEL_Z} style={{ pointerEvents: 'none' }}>
-        <div className="agent-tag" style={{ ['--st' as string]: STATE_COLOR[tagState] }}>
-          <i />{label}<small>{STATE_LABEL[tagState]}</small>
+        <div className="agent-tag-wrap">
+          {speech && <div className="agent-speech">{speech}</div>}
+          <div className="agent-tag" style={{ ['--st' as string]: STATE_COLOR[tagState] }}>
+            <i />{label}<small>{tool && state !== 'idle' ? tool : STATE_LABEL[tagState]}</small>
+          </div>
         </div>
       </Html>
     </group>
@@ -134,7 +139,7 @@ function AgentFigure({ id }: { id: string }) {
   return (
     <Figure color={seed.color} target={agent.pos} state={agent.state}
       faceDesk={atHome && agent.state !== 'walking'} carrying={Boolean(agent.currentCampaignId)}
-      label={agent.name} onClick={() => setDialog({ kind: 'character', agentId: id })} />
+      label={agent.name} tool={agent.tool} speech={agent.speech} onClick={() => setDialog({ kind: 'character', agentId: id })} />
   )
 }
 

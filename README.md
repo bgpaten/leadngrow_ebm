@@ -48,18 +48,30 @@ cp ~/.hermes/profiles/leadngrow/.env.example ~/.hermes/profiles/leadngrow/.env
 hermes --profile leadngrow proxy --port 8080
 ```
 
-### 2. Start Frontend
+### 2. Start Bridge (leadngrow-bridge, :8090)
+
+```bash
+# dari root repo; butuh fastapi, uvicorn, httpx (bridge/requirements.txt)
+cp bridge/.env.example bridge/.env   # isi API_SERVER_KEY = key api_server Hermes
+python -m uvicorn bridge.app:app --port 8090
+```
+
+Bridge adalah satu-satunya backend yang dilihat browser: state machine 9 tahap, SQLite, approval gate,
+dan klien Hermes (`/v1/runs` + SSE). Detail: `bridge/app.py` dan `PLAN-VIRTUAL-OFFICE-3D.md` §3 & M1.
+
+### 3. Start Frontend
 
 ```bash
 cd frontend
 npm install
+echo VITE_OFFICE_MODE=bridge > .env.local   # tanpa ini: mode mock (simulasi lokal)
 npm run dev
 # Open http://localhost:5173
 ```
 
-Frontend akan proxy ke `http://localhost:8080/v1` via Vite config.
+Vite mem-proxy `/bridge` (REST + WebSocket) ke `http://127.0.0.1:8090`.
 
-### 3. Simulasi End-to-End
+### 4. Simulasi End-to-End (catatan lama, pra-3D)
 
 1. Buka **Kanban Board** → lihat 6 kampanye dummy di berbagai tahap
 2. Klik kartu → **Detail Modal** dengan 5 tab (Ringkasan, Keuangan, Persetujuan, Aset, PDCA)

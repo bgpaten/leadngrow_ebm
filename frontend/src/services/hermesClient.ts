@@ -1,17 +1,10 @@
-import axios from 'axios'
 import type { WsEvent, Campaign } from '../game/types'
 
 /**
- * Hermes communication layer.
- * - MOCK mode (default): a local event generator drives the whole 9-stage flow
- *   with no backend. Toggle with VITE_HERMES_MODE=live and VITE_HERMES_URL.
- * - LIVE mode: REST (POST /v1/chat/completions with tool calls) + WebSocket
- *   (/ws) streaming the WsEvent union. Replace `emit` wiring to consume real WS.
+ * MOCK tool layer used by the local simulation (mock mode). Real backend calls
+ * go through services/officeClient.ts -> leadngrow-bridge; the browser never
+ * talks to the Hermes gateway directly.
  */
-
-export const HERMES_MODE: 'mock' | 'live' =
-  (import.meta.env?.VITE_HERMES_MODE as 'mock' | 'live') ?? 'mock'
-const BASE = (import.meta.env?.VITE_HERMES_URL as string) ?? '/v1'
 
 export const REQUIRED_TOOLS = [
   'ingest_api', 'parse_file', 'scraper', 'generate_campaign',
@@ -34,14 +27,6 @@ class HermesClient {
   mockEnabled = true
 
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    if (HERMES_MODE === 'live') {
-      const res = await axios.post(`${BASE}/chat/completions`, {
-        model: 'hermes-agent',
-        messages: [{ role: 'user', content: `Call tool ${name} with ${JSON.stringify(args)}` }],
-        tool_choice: 'required',
-      })
-      return res.data
-    }
     // MOCK: realistic-looking payloads, no fabricated business numbers presented
     // as real — these are clearly demo values from the event generator.
     await sleep(120)
@@ -83,15 +68,6 @@ class HermesClient {
   pdcaMetrics(campaignId: string) { return this.callTool('pdca_metrics', { campaignId }) }
   fireTrigger(label: string) { return this.callTool('trigger_engine', { label }) }
 
-  /** Open the WebSocket for live event streaming (no-op in mock). */
-  connectSocket(): () => void {
-    if (HERMES_MODE !== 'live') return () => {}
-    const ws = new WebSocket(BASE.replace(/^http/, 'ws').replace(/\/v1$/, '') + '/ws')
-    ws.onmessage = ev => {
-      try { emit(JSON.parse(ev.data) as WsEvent) } catch { /* ignore malformed */ }
-    }
-    return () => ws.close()
-  }
 }
 
 export const hermesClient = new HermesClient()

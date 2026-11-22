@@ -3,7 +3,8 @@ import { useOffice } from '@/game/store'
 import { isWalkable, ROOMS } from '@/game/map'
 import { Dialogs } from '@/game/Dialogs'
 import { TopNav, LeftSidebar, RightPanel, SceneHud, SmallScreenGate } from '@/game/Shell'
-import { hermesClient, onHermesEvent } from '@/services/hermesClient'
+import { hermesClient } from '@/services/hermesClient'
+import { officeClient, OFFICE_MODE } from '@/services/officeClient'
 import { cn } from '@/lib/utils'
 import { Scene3D } from './Scene3D'
 
@@ -11,16 +12,14 @@ const MIN_WIDTH = 900
 
 /** Hermes events + socket, office clock and the PRD 6.1 time/stock triggers. */
 function useOfficeRuntime() {
-  const applyEvent = useOffice(s => s.applyEvent)
   const clock = useOffice(s => s.clockMinutes)
   const lastTrigger = useRef('')
 
   useEffect(() => {
-    const unsubEvent = onHermesEvent(applyEvent)
-    const unsubSocket = hermesClient.connectSocket()
+    const disconnect = officeClient.connect()
     const tick = setInterval(() => useOffice.setState(s => ({ clockMinutes: (s.clockMinutes + 1) % (24 * 60) })), 1000)
-    return () => { unsubEvent(); unsubSocket(); clearInterval(tick) }
-  }, [applyEvent])
+    return () => { disconnect(); clearInterval(tick) }
+  }, [])
 
   useEffect(() => {
     const stamp = `${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, '0')}`
@@ -29,7 +28,7 @@ function useOfficeRuntime() {
     if (stamp === '8:30') {
       lastTrigger.current = stamp
       s.addQuest({ text: '🔔 Pemicu waktu: 5 hari sebelum gajian — siapkan kampanye gajian.', kind: 'warn', roomId: 3 })
-      hermesClient.callTool('trigger_engine', { trigger: 'time', date: '25' })
+      if (OFFICE_MODE === 'mock') hermesClient.callTool('trigger_engine', { trigger: 'time', date: '25' })
     }
     if (stamp === '17:00') {
       lastTrigger.current = stamp

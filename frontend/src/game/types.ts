@@ -21,6 +21,11 @@ export interface Campaign {
   assets: string[]
   revisionNotes: string[]
   path: 'pass' | 'reject' | 'revise'  // which demo scenario branch
+  // Filled by leadngrow-bridge (optional in mock mode)
+  strategy?: { headline: string; key_message?: string; channels?: string[]; cta?: string; audience?: string; source: string }
+  schedule?: { start: string; end: string; anchor: string }
+  signedBy?: string
+  itemsAreSample?: boolean
 }
 
 export type AgentState = 'idle' | 'walking' | 'working' | 'thinking' | 'waiting'
@@ -35,6 +40,10 @@ export interface Agent {
   pos: Point
   path: Point[]
   facing: 'up' | 'down' | 'left' | 'right'
+  /** Tool the agent is running right now (bridge mode), e.g. calc_margin or hermes:web_search */
+  tool?: string | null
+  /** Latest streamed Hermes text, shown as a speech bubble while the agent thinks */
+  speech?: string
 }
 
 export interface DataSource {
@@ -96,6 +105,25 @@ export type WsEvent =
   | { type: 'campaign.paused'; campaignId: string }
   | { type: 'data.ingested'; source: string }
   | { type: 'trigger.fired'; trigger: string }
+
+/** Events pushed by leadngrow-bridge on /bridge/ws (see bridge/app.py). */
+export interface ApprovalCard {
+  objective: Objective; scheduleType: ScheduleType; discountPct: number; netMarginPct: number
+  targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
+}
+export type OfficeEvent =
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[] }
+  | { type: 'campaign.upsert'; campaign: Campaign }
+  | { type: 'campaign.paused'; campaignId: string; title: string; approval: ApprovalCard }
+  | { type: 'campaign.decided'; campaignId: string; decision: 'approve' | 'revise' | 'reject'; notes: string; by: string }
+  | { type: 'agent.task'; agentId: string; state: AgentState; campaignId: string | null; tool: string | null }
+  | { type: 'agent.message'; agentId: string; campaignId: string; text: string }
+  | { type: 'tool.result'; tool: string; campaignId: string; agentId: string; stage: number; ok: boolean; summary: string }
+  | { type: 'run.error'; campaignId?: string; message: string }
+  | { type: 'log'; text: string; tone?: 'info' | 'ok' | 'warn' | 'err' }
+  | { type: 'ping' }
+
+export type LinkStatus = 'mock' | 'connecting' | 'online' | 'offline'
 
 export interface QuestLogItem {
   id: string

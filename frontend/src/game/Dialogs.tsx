@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useOffice, AGENT_SEEDS } from '../game/store'
-import { resolveApproval, startCampaignFromInput } from '../game/simulation'
 import { hermesClient } from '../services/hermesClient'
+import { officeClient, type Decision, type MarginResult } from '../services/officeClient'
 import type { CampaignDraft, ScrapeFinding, PdcaResult } from './types'
 import { cn } from '@/lib/utils'
 import { useState } from 'react'
@@ -49,18 +49,24 @@ function ApprovalDialog({ campaignId, onClose }: { campaignId: string; onClose: 
   const campaigns = useOffice(s => s.campaigns)
   const c = campaigns.find(x => x.id === campaignId)
     ?? campaigns.find(x => x.status === 'PAUSED_FOR_HUMAN_VALIDATION')
-  const addQuest = useOffice(s => s.addQuest)
   const [note, setNote] = useState('')
   const [stamp, setStamp] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   if (!c) return <div className="dialog-body"><p>Baki persetujuan kosong — belum ada kampanye menunggu TTD.</p></div>
-  const valid = c.discountPct <= 30 && c.netMarginPct >= 18
+  const paused = c.status === 'PAUSED_FOR_HUMAN_VALIDATION'
+  const valid = c.discountPct <= 30 && c.netMarginPct >= 20
 
-  const decide = (d: 'APPROVE' | 'REVISE' | 'REJECT') => {
-    setStamp(d === 'APPROVE' ? 'SETUJUI' : d === 'REJECT' ? 'DITOLAK' : 'REVISI')
-    resolveApproval(c.id, d)
-    hermesClient.callTool('approval_gate', { campaignId: c.id, decision: d })
-    addQuest({ text: `${d === 'APPROVE' ? 'Disetujui' : d === 'REJECT' ? 'Ditolak' : 'Revisi'} · ${c.title}`, kind: d === 'APPROVE' ? 'success' : 'warn', roomId: 6 })
-    setTimeout(onClose, 700)
+  const decide = async (d: Decision) => {
+    if (d === 'revise' && !note.trim()) { setError('Wajib isi catatan revisi.'); return }
+    setBusy(true); setError('')
+    try {
+      await officeClient.decide(c.id, d, note.trim())
+      setStamp(d === 'approve' ? 'SETUJUI' : d === 'reject' ? 'DITOLAK' : 'REVISI')
+      setTimeout(onClose, 700)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally { setBusy(false) }
   }
 
   return (
@@ -70,9 +76,11 @@ function ApprovalDialog({ campaignId, onClose }: { campaignId: string; onClose: 
         <div className="paper-fold" />
         <h3>{c.title}</h3>
         <div className="paper-section"><b>Ringkasan Rencana</b>
-          <p>Audience: <b>{c.objective}</b> · Jadwal: <b>{c.scheduleType}</b></p></div>
+          <p>Audience: <b>{c.objective}</b> · Jadwal: <b>{c.scheduleType}</b>{c.schedule && <> · {c.schedule.start} s/d {c.schedule.end} ({c.schedule.anchor})</>}</p>
+          {c.strategy && <p><b>{c.strategy.headline}</b>{c.strategy.key_message ? ` — ${c.strategy.key_message}` : ''}
+            {c.strategy.cta ? ` · CTA: ${c.strategy.cta}` : ''} <small className="muted">({c.strategy.source})</small></p>}</div>
         <div className="paper-section"><b>Sumber Data Pendukung</b>
-          <p>{c.dataSources.join(', ') || '—'}</p></div>
+          <p>{c.dataSources.join(', ') || '—'}{c.itemsAreSample && <small className="muted"> · inventori sampel</small>}</p></div>
         <div className="paper-section"><b>Kalkulasi Finansial</b>
           <p>Diskon: <span className={cn(!valid && 'text-red-400')}>{c.discountPct}%</span> (batas ≤30%) · Net margin proyeksi: {c.netMarginPct}% (target ~20%)</p>
           {!valid && <p className="text-red-400">⚠ Melebihi batas — tombol SETUJUI dinonaktifkan.</p>}</div>
@@ -82,12 +90,13 @@ function ApprovalDialog({ campaignId, onClose }: { campaignId: string; onClose: 
       </div>
       {stamp && <motion.div className={cn('approval-stamp', stamp === 'DITOLAK' && 'reject', stamp === 'REVISI' && 'revise')}
         initial={{ scale: 2.5, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: -8, opacity: 1 }}>{stamp}</motion.div>}
+      {!paused && <p className="muted mt-2">Status kampanye: <b>{c.status}</b> — tidak sedang menunggu TTD.</p>}
       <div className="stamp-buttons">
-        <button className="stamp-btn approve" disabled={!valid} onClick={() => decide('APPROVE')} title={!valid ? 'Diskon >30% atau margin di bawah target' : ''}>✅ SETUJUI & TTD</button>
-        <button className="stamp-btn revise" onClick={() => { if (!note) { alert('Wajib isi catatan revisi.'); return } decide('REVISE') }}>📝 MINTA REVISI</button>
-        <button className="stamp-btn reject" onClick={() => decide('REJECT')}>❌ TOLAK</button>
+        <button className="stamp-btn approve" disabled={!valid || !paused || busy} onClick={() => decide('approve')} title={!valid ? 'Diskon >30% atau margin di bawah target' : ''}>✅ SETUJUI & TTD</button>
+        <button className="stamp-btn revise" disabled={!paused || busy} onClick={() => decide('revise')}>📝 MINTA REVISI</button>
+        <button className="stamp-btn reject" disabled={!paused || busy} onClick={() => decide('reject')}>❌ TOLAK</button>
       </div>
-      {note !== '' && <small>Catatan: {note}</small>}
+      {error && <p className="text-red-400 mt-2">⚠ {error}</p>}
       <input className="pixel-input mt-2" placeholder="Catatan revisi (wajib untuk MINTA REVISI)" value={note} onChange={e => setNote(e.target.value)} />
     </div>
   )
@@ -246,7 +255,7 @@ function FileUploadTab() {
       discountPct: 25,
       dataSources: sources.length ? sources : [fileName],
     }
-    await startCampaignFromInput(draft)
+    try { await officeClient.createCampaign(draft) } catch (e) { addQuest({ text: `Gagal kirim ke Tahap 1: ${(e as Error).message}`, kind: 'warn' }) }
   }
 
   return (
@@ -317,11 +326,12 @@ function StrategyDialog() {
   const generate = async () => {
     if (!title.trim()) return
     setRunning(true)
-    const res: any = await hermesClient.generateCampaign({ title, objective, scheduleType, discountPct: discount })
-    addTerminal(`generate_campaign  OK  ${res.assets} aset · ${objective} · diskon ${discount}%`, 'ok')
-    await startCampaignFromInput({ title, objective, scheduleType, discountPct: discount, dataSources: [] })
-    setRunning(false)
-    set({ kind: null })
+    try {
+      set({ kind: null })
+      await officeClient.createCampaign({ title, objective, scheduleType, discountPct: discount, dataSources: [] })
+    } catch (e) {
+      addTerminal(`generate_campaign gagal: ${(e as Error).message}`, 'err')
+    } finally { setRunning(false) }
   }
 
   return <div className="dialog-body"><DialogTitle icon="📋">PAPAN TULIS STRATEGI · Tahap 3-4</DialogTitle>
@@ -350,8 +360,9 @@ function StrategyDialog() {
 /* ---------------- Margin gauge ---------------- */
 function MarginDialog() {
   const [disc, setDisc] = useState(25)
-  const [res, setRes] = useState<any>(null)
-  const check = async () => setRes(await hermesClient.calcMargin(disc))
+  const [res, setRes] = useState<MarginResult | null>(null)
+  const [checked, setChecked] = useState(0)
+  const check = async () => { setChecked(disc); setRes(await officeClient.calcMargin(disc)) }
   return <div className="dialog-body"><DialogTitle icon="💰">METERAN MARGIN · Tahap 5</DialogTitle>
     <div className="gauge">
       <div className="gauge-face"><div className="gauge-needle" style={{ transform: `rotate(${-60 + disc * 3.6}deg)` }} /></div>
@@ -361,7 +372,9 @@ function MarginDialog() {
     <input className="pixel-range" type="range" min="0" max="60" value={disc} onChange={e => setDisc(+e.target.value)} />
     <button className="pixel-btn primary" onClick={check}>Cek Kelayakan</button>
     {res && <div className={cn('gauge-result', res.valid ? 'ok' : 'bad')}>
-      {res.valid ? `✅ LOLOS · net margin ${res.netMarginPct}% (target ~20%)` : `❌ DITOLAK · diskon ${disc}% > 30% — segel merah, kembali ke Strategi`}
+      {res.valid ? `✅ LOLOS · net margin ${res.netMarginPct}% (target ~20%)`
+        : `❌ DITOLAK · ${res.reason ?? (checked > 30 ? `diskon ${checked}% > 30%` : `net margin ${res.netMarginPct}% di bawah target`)}`}
+      {res.sampleData && <small className="muted"> · dihitung atas inventori sampel</small>}
     </div>}
     <small className="muted">Hasil dari tool Hermes <code>calc_margin</code> · batas diskon ≤30%, target net margin ~20%.</small>
   </div>
