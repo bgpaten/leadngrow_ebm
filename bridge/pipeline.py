@@ -22,6 +22,7 @@ from .config import Settings
 from .db import Store
 from .hermes import Hermes, HermesError, extract_json
 from .skills import SAMPLE_ITEMS, Skills
+from .publish import Publisher
 
 log = logging.getLogger("bridge.pipeline")
 
@@ -59,6 +60,8 @@ class Pipeline:
         self.hermes = hermes
         self.emit = emit
         self.skills = Skills(settings.skills_dir)
+        self.publisher = Publisher(settings.publish_mode, settings.meta_page_id, settings.meta_page_token)
+        self.started_at = time.time()
         self.tasks: dict[str, asyncio.Task] = {}
         self.agents: dict[str, dict[str, Any]] = {
             a: {"state": "idle", "campaignId": None, "tool": None, "roomKey": ROOM_FOR_STAGE[st]}
@@ -101,7 +104,8 @@ class Pipeline:
         self._start(c["id"], 1)
         return public(c)
 
-    async def decide(self, cid: str, decision: str, notes: str = "", by: str = "Bos") -> dict[str, Any]:
+    async def decide(self, cid: str, decision: str, notes: str = "", by: str = "Bos",
+                     signature: str | None = None) -> dict[str, Any]:
         c = self.store.get_campaign(cid)
         if not c:
             raise KeyError(cid)
@@ -126,6 +130,8 @@ class Pipeline:
         if decision == "approve":
             c["signedBy"] = by
             c["signedAt"] = time.time()
+            if signature:
+                c["signature"] = signature  # PNG data URL drawn on the approval sheet
         self.store.save_campaign(c)
         await self.emit({"type": "campaign.decided", "campaignId": cid, "decision": decision, "notes": notes, "by": by})
         await self.emit({"type": "campaign.upsert", "campaign": public(c)})
@@ -136,6 +142,42 @@ class Pipeline:
         elif decision == "revise":
             self._start(cid, 3)
         return public(c)
+
+    async def chat(self, agent_id: str, message: str) -> str:
+        """Talk to one office agent (Claw3D-style). Grounded in the live campaign list."""
+        if agent_id not in self.agents:
+            raise KeyError(agent_id)
+        if not self.hermes.enabled:
+            raise HermesError("Hermes dimatikan (HERMES_ENABLED=0)")
+        stage = next(st for st, a in AGENT_FOR_STAGE.items() if a == agent_id)
+        board = "; ".join(
+            f"{c['id']} '{c['title']}' tahap {c['stage']} {c['status']} diskon {c['discountPct']:g}% "
+            f"margin {c['netMarginPct']:g}%" for c in self.store.list_campaigns()[-8:]) or "belum ada"
+        instructions = (
+            f"Kamu adalah agent '{agent_id}' di kantor virtual Lead n Grow, pemilik Tahap {stage} "
+            f"({STAGE_NAME[stage]}) dari 9 tahap pemasaran. Aturan perusahaan: diskon maksimal 30%, target net "
+            f"margin ~20%, setiap promo wajib disetujui Bos di Tahap 6. Kampanye saat ini: {board}. "
+            "Jawab dalam bahasa Indonesia, ramah dan singkat (maks 3 kalimat). Jangan memanggil tool apa pun "
+            "dan jangan mengarang angka yang tidak ada di data di atas."
+        )
+        buf: list[str] = []
+
+        async def on_event(ev: dict[str, Any]) -> None:
+            if ev.get("event") == "message.delta":
+                buf.append(str(ev.get("delta", "")))
+                if len(buf) >= 8:
+                    await self.emit({"type": "agent.message", "agentId": agent_id, "campaignId": "", "text": "".join(buf)})
+                    buf.clear()
+
+        prev = dict(self.agents[agent_id])
+        await self._agent(agent_id, "thinking", prev.get("campaignId"), "chat")
+        try:
+            reply = await self.hermes.run(message, instructions, on_event, session_id=f"leadngrow-{agent_id}")
+        finally:
+            if buf:
+                await self.emit({"type": "agent.message", "agentId": agent_id, "campaignId": "", "text": "".join(buf)})
+            await self._agent(agent_id, prev.get("state") or "idle", prev.get("campaignId"), prev.get("tool"))
+        return reply.strip()
 
     async def resume_all(self) -> None:
         """On startup: continue campaigns that were mid-flight when the bridge stopped."""
@@ -193,7 +235,7 @@ class Pipeline:
                     c["history"].append({"stage": stage, "decision": "auto-reject", "notes": summary, "at": time.time()})
                     self.store.save_campaign(c)
                     await self.emit({"type": "campaign.upsert", "campaign": public(c)})
-                    await self._log(f"DITOLAK tahap {stage} · {cid} · {summary}", "err")
+                    await self._log(f"DITOLAK tahap {stage} · {cid} · {summary}", "warn")  # business rule, not a fault
                     return
                 if self.s.stage_delay:
                     await asyncio.sleep(self.s.stage_delay)
@@ -247,9 +289,14 @@ class Pipeline:
             if text:
                 c["intel"] = {"summary": text, "source": "hermes"}
                 return True, text[:160]
+        cached = self.store.get_setting("intel")
+        if cached and time.time() - float(cached.get("at", 0)) < 24 * 3600:
+            c["intel"] = {"source": "hermes-web", "summary": cached.get("summary"), "findings": cached.get("findings", [])[:3],
+                          "scannedAt": cached.get("at")}
+            return True, f"intel web ({len(cached.get('findings') or [])} temuan): {str(cached.get('summary'))[:120]}"
         res = self.skills.call("scraper", source="gofood", config={}, action="run")
         c["intel"] = {"source": "scraper-mock", "count": res.get("count", 0)}
-        return True, f"scraper gofood: {res.get('count', 0)} temuan (mock)"
+        return True, f"belum ada scan web <24 jam — scraper mock ({res.get('count', 0)} temuan). Scan di Menara Pengamat."
 
     async def _stage3(self, c: dict[str, Any]) -> tuple[bool, str]:
         strategy = None
@@ -309,8 +356,46 @@ class Pipeline:
 
     async def _stage8(self, c: dict[str, Any]) -> tuple[bool, str]:
         channels = (c.get("strategy") or {}).get("channels") or ["instagram", "whatsapp"]
-        c["published"] = {"channels": channels, "mode": "mock"}
-        return True, f"dijadwalkan ke {', '.join(channels)} (mock, tanpa posting sungguhan)"
+        shifted = self._iat_check(c, channels)
+        results = await self.publisher.publish(c, channels)
+        c["published"] = {"channels": channels, "mode": self.publisher.mode, "iat": shifted or "tidak ada bentrok",
+                          "results": results}
+        posted = [r["channel"] for r in results if r["status"] == "posted"]
+        errors = [f"{r['channel']}: {r['detail']}" for r in results if r["status"] == "error"]
+        for e in errors:
+            await self.emit({"type": "run.error", "campaignId": c["id"], "message": f"publish {e}"})
+        note = f" · IAT: {shifted}" if shifted else ""
+        if self.publisher.mode == "mock":
+            return True, f"dijadwalkan ke {', '.join(channels)} (mock, tanpa posting sungguhan){note}"
+        return True, f"terposting: {', '.join(posted) or '—'}; dilewati/galat: {len(results) - len(posted)}{note}"
+
+    def _iat_check(self, c: dict[str, Any], channels: list[str]) -> str | None:
+        """PRD §6.3: avoid duplicate promos / clashing posts. Internal check against campaigns already
+        scheduled on the same channels; an external IAT system is not connected yet (IAT_URL unset).
+        On a clash the schedule is pushed to the day after the other campaign ends."""
+        sched = c.get("schedule")
+        if not sched:
+            return None
+        start, end = date.fromisoformat(sched["start"]), date.fromisoformat(sched["end"])
+        length = end - start
+        moved = None
+        for other in self.store.list_campaigns():
+            if other["id"] == c["id"] or not other.get("schedule") or other.get("stage", 0) < 8:
+                continue
+            if other["status"] in ("REJECTED",):
+                continue
+            o_ch = set(((other.get("published") or {}).get("channels")) or (other.get("strategy") or {}).get("channels") or [])
+            if not o_ch & set(channels):
+                continue
+            os_, oe = date.fromisoformat(other["schedule"]["start"]), date.fromisoformat(other["schedule"]["end"])
+            if start <= oe and os_ <= end:
+                start = oe + timedelta(days=1)
+                end = start + length
+                moved = f"bentrok dengan {other['id']} di {', '.join(sorted(o_ch & set(channels)))} → digeser ke {start.isoformat()}"
+        if moved:
+            c["schedule"] = {**sched, "start": start.isoformat(), "end": end.isoformat(),
+                             "anchor": sched.get("anchor", "") + " · digeser IAT"}
+        return moved
 
     async def _stage9(self, c: dict[str, Any]) -> tuple[bool, str]:
         # Deterministic DEMO actuals until real social/POS APIs exist (Phase 4).

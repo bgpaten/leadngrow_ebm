@@ -71,6 +71,25 @@ npm run dev
 
 Vite mem-proxy `/bridge` (REST + WebSocket) ke `http://127.0.0.1:8090`.
 
+### 4. Login, tes, dan Docker (M5)
+
+```bash
+# bridge/.env — tanpa dua baris ini login mati (mode dev satu pengguna)
+BOS_ACCESS_CODE=...      # boleh menandatangani di Approval Gate
+STAFF_ACCESS_CODE=...    # operasional, tidak bisa memutuskan
+
+# Tes
+python -m unittest discover -s bridge/tests -t .   # dari root repo
+cd frontend && npx vitest run
+
+# Docker (bridge + frontend nginx di :3000; Hermes tetap di host)
+docker compose up --build
+```
+
+Lihat `PLAN-VIRTUAL-OFFICE-3D.md` (bagian M0–M5) untuk status lengkap tiap milestone.
+
+**Dokumentasi:** [Panduan deploy VPS/server](docs/DEPLOYMENT.md) · [Panduan pengguna](docs/USER_GUIDE.md)
+
 ### 4. Simulasi End-to-End (catatan lama, pra-3D)
 
 1. Buka **Kanban Board** → lihat 6 kampanye dummy di berbagai tahap

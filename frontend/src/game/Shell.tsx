@@ -17,14 +17,20 @@ export function TopNav() {
   const clock = useOffice(s => s.clockMinutes)
   const pending = useOffice(s => s.campaigns.filter(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION').length)
   const link = useOffice(s => s.link)
+  const pipelineOpen = useOffice(s => s.pipelineOpen)
+  const session = useOffice(s => s.session)
+  const health = useOffice(s => s.health)
   const addTerminal = useOffice(s => s.addTerminal)
   const hh = String(Math.floor(clock / 60) % 24).padStart(2, '0')
   const mm = String(clock % 60).padStart(2, '0')
 
   const tabs: { label: string; onClick: () => void; active?: boolean }[] = [
-    { label: 'OFFICE 3D', active: true, onClick: () => setDialog({ kind: null }) },
-    { label: 'PIPELINE', onClick: () => setDialog({ kind: 'strategy' }) },
-    { label: 'AGENTS', onClick: () => setDialog({ kind: 'character', agentId: AGENT_SEEDS[0].id }) },
+    { label: 'OFFICE 3D', active: !pipelineOpen, onClick: () => { setDialog({ kind: null }); useOffice.setState({ pipelineOpen: false }) } },
+    { label: 'PIPELINE', onClick: () => useOffice.setState(s => ({ pipelineOpen: !s.pipelineOpen })), active: pipelineOpen },
+    { label: 'DATA', onClick: () => setDialog({ kind: 'data-api', tab: 'api' }) },
+    { label: 'KALENDER', onClick: () => setDialog({ kind: 'calendar' }) },
+    { label: 'PEMICU', onClick: () => setDialog({ kind: 'trigger' }) },
+    { label: 'PDCA', onClick: () => setDialog({ kind: 'warroom' }) },
     { label: 'LOGS', onClick: () => { if (!split) toggleSplit() } },
   ]
 
@@ -42,7 +48,13 @@ export function TopNav() {
         <button className="top-pill" title="Kampanye menunggu persetujuan" onClick={() => setDialog({ kind: 'approval' })}>⚑ {pending} APPROVAL</button>
         <button className="top-sim" disabled={simRunning || link === 'offline'}
           onClick={() => officeClient.runDemo().catch(e => addTerminal(`demo gagal: ${e.message}`, 'err'))}>{simRunning ? 'RUNNING…' : '▶ DEMO 3 JALUR'}</button>
-        <span className="top-avatar" title="Bos / Pimpinan">👔</span>
+        {health && !health.hermes.reachable && <span className="top-pill warn" title="Gateway Hermes tidak bisa dihubungi — tahap reasoning memakai fallback">⚠ HERMES OFF</span>}
+        {(health?.recentErrors?.length ?? 0) > 0 && <span className="top-pill warn" title={health!.recentErrors!.map(e => e.text).join('\n')}>✕ {health!.recentErrors!.length} galat</span>}
+        <span className="top-user" title={session.authEnabled ? 'Login aktif' : 'Mode dev: login dimatikan (set BOS_ACCESS_CODE di bridge/.env)'}>
+          <span className="top-avatar">{session.user?.role === 'staf' ? '🧑‍💻' : '👔'}</span>
+          <span><b>{session.user?.name ?? '—'}</b><small>{session.user?.role === 'staf' ? 'Staf' : 'Bos'}{session.authEnabled ? '' : ' · dev'}</small></span>
+          {session.authEnabled && <button className="top-logout" onClick={() => void officeClient.logout()} title="Keluar">⏻</button>}
+        </span>
       </div>
     </header>
   )
@@ -128,12 +140,20 @@ export function SceneHud() {
   const setSpeed = useOffice(s => s.setSpeed)
   const split = useOffice(s => s.splitScreen)
   const toggleSplit = useOffice(s => s.toggleSplit)
+  const followBoss = useOffice(s => s.followBoss)
+  const bloom = useOffice(s => s.bloom)
   return (
     <div className="scene-hud">
-      <div className="hud-chip">Klik lantai / WASD = jalan · 1–8 teleport · drag = geser · klik-kanan drag = putar · scroll = zoom</div>
+      <div className="hud-chip">Klik lantai/WASD jalan · 1–8 teleport · P pipeline · drop berkas ke lantai = upload</div>
       <div className="hud-controls">
         <button onClick={togglePlay} title={playing ? 'Jeda' : 'Lanjut'}>{playing ? '⏸' : '▶'}</button>
         {([1, 2, 4] as const).map(s => <button key={s} className={speed === s ? 'active' : ''} onClick={() => setSpeed(s)}>{s}x</button>)}
+        <button className={followBoss ? 'active' : ''} title="Kamera mengikuti Bos"
+          onClick={() => useOffice.setState({ followBoss: !followBoss })}>🎯 Ikuti Bos</button>
+        <button title="Kembali ke tampilan isometrik awal"
+          onClick={() => useOffice.setState(s => ({ followBoss: false, cameraReset: s.cameraReset + 1 }))}>⟲</button>
+        <button className={bloom ? 'active' : ''} title="Efek glow neon (bloom)"
+          onClick={() => useOffice.setState({ bloom: !bloom })}>✦</button>
         <button className={split ? 'active' : ''} onClick={toggleSplit} title="Activity stream">&gt;_</button>
       </div>
     </div>

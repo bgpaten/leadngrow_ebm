@@ -1,0 +1,429 @@
+# Panduan Pengguna — Lead n Grow HQ 3D
+
+Lead n Grow HQ adalah **kantor virtual 3D** tempat 8 AI agent menjalankan alur pemasaran 9 tahap
+(PRD AI Agent Lead n Grow): dari data stok masuk, analisis, perhitungan diskon, **persetujuan Bos**,
+desain, publikasi, sampai evaluasi PDCA. Anda melihat pekerjaan mereka sebagai aktivitas fisik di kantor,
+dan turun tangan di titik yang penting — terutama **tanda tangan Bos di Tahap 6**.
+
+---
+
+## Daftar isi
+1. [Peran: Bos dan Staf](#1-peran-bos-dan-staf)
+2. [Masuk dan keluar](#2-masuk-dan-keluar)
+3. [Mengenal layar](#3-mengenal-layar)
+4. [Bergerak di kantor](#4-bergerak-di-kantor)
+5. [Ruangan, agent, dan 9 tahap](#5-ruangan-agent-dan-9-tahap)
+6. [Alur kampanye dari awal sampai akhir](#6-alur-kampanye-dari-awal-sampai-akhir)
+7. [Memasukkan data — Pusat Data & API](#7-memasukkan-data--pusat-data--api)
+8. [Membuat kampanye manual — Papan Tulis Strategi](#8-membuat-kampanye-manual--papan-tulis-strategi)
+9. [Pemicu otomatis](#9-pemicu-otomatis)
+10. [Approval Gate — meninjau dan menandatangani (Bos)](#10-approval-gate--meninjau-dan-menandatangani-bos)
+11. [Pipeline (Kanban)](#11-pipeline-kanban)
+12. [Kalender Program](#12-kalender-program)
+13. [Menara Pengamat — intel pasar](#13-menara-pengamat--intel-pasar)
+14. [Meteran Margin](#14-meteran-margin)
+15. [War Room PDCA & KPI](#15-war-room-pdca--kpi)
+16. [Chat dengan agent](#16-chat-dengan-agent)
+17. [Demo 3 jalur](#17-demo-3-jalur)
+18. [Membaca status & indikator](#18-membaca-status--indikator)
+19. [Batasan saat ini](#19-batasan-saat-ini)
+20. [Pertanyaan umum](#20-pertanyaan-umum)
+21. [Glosarium](#21-glosarium)
+
+---
+
+## 1. Peran: Bos dan Staf
+
+| Kegiatan | Bos | Staf |
+|---|:---:|:---:|
+| Melihat kantor, pipeline, kalender, PDCA, log | ✅ | ✅ |
+| Upload berkas, kirim data ke Tahap 1 | ✅ | ✅ |
+| Membuat kampanye manual, jalankan demo | ✅ | ✅ |
+| Chat dengan agent, scan intel, picu pemicu manual | ✅ | ✅ |
+| **Setujui & TTD / Minta Revisi / Tolak** di Approval Gate | ✅ | ❌ |
+| Mengubah aturan pemicu otomatis | ✅ | ❌ |
+| Menambah/menghapus endpoint API (berisi token) | ✅ | ❌ |
+| Menghapus sumber data | ✅ | ❌ |
+
+Peran ditentukan oleh **kode akses** yang Anda pakai saat login (diberikan admin). Nama yang Anda isi saat
+login menjadi **nama penandatangan resmi** di dokumen persetujuan.
+
+---
+
+## 2. Masuk dan keluar
+
+1. Buka alamat kantor (mis. `https://office.perusahaan.com`).
+2. Isi **Nama** dan **Kode akses**, klik **Masuk**.
+3. Untuk keluar, klik **⏻** di pojok kanan atas (di samping nama Anda).
+
+Catatan:
+- Salah kode 5× dalam 1 menit → tunggu 1 menit.
+- Sesi berlaku 12 jam. Jika server di-restart, Anda akan diminta login ulang — pekerjaan tidak hilang.
+- Jika tertulis **"Bos · dev"**, login sedang dimatikan (hanya untuk uji lokal).
+
+---
+
+## 3. Mengenal layar
+
+```
+┌ TOP BAR ─ logo · OFFICE 3D · PIPELINE · DATA · KALENDER · PEMICU · PDCA · LOGS ─── status · ⚑ APPROVAL · ▶ DEMO · Anda ┐
+├ SIDEBAR KIRI ┬────────────────── KANTOR 3D ───────────────────────┬ PANEL KANAN ──────────┤
+│ 8 AI agent   │  9 ruangan, agent berjalan membawa map kampanye     │ Activity stream (log) │
+│ + titik      │  layar di ruangan menampilkan data hidup            │ Quest log (tugas &    │
+│   status     │                                                     │ peringatan)           │
+│ Daftar       │                                                     │                       │
+│ ruangan 1–8  │  [HUD bawah: petunjuk · ⏸ · 1x 2x 4x · 🎯 · ⟲ · ✦ · >_ ]                       │
+└──────────────┴─────────────────────────────────────────────────────┴───────────────────────┘
+```
+
+**Tab di top bar**
+
+| Tab | Membuka |
+|---|---|
+| OFFICE 3D | Kembali ke kantor (tutup overlay) |
+| PIPELINE | Papan Kanban 6 kolom (juga tombol **P**) |
+| DATA | Pusat Data & API |
+| KALENDER | Kalender program |
+| PEMICU | Konsol pemicu otomatis |
+| PDCA | War Room PDCA & KPI |
+| LOGS | Buka panel activity stream |
+
+**Status di kanan atas**
+
+| Tanda | Arti |
+|---|---|
+| ● BRIDGE (hijau) | Terhubung ke server, data asli |
+| ◌ MENGHUBUNGKAN / ✕ BRIDGE OFFLINE | Koneksi putus — akan tersambung lagi otomatis |
+| ○ MOCK | Mode simulasi tanpa server (data contoh) |
+| ⚠ HERMES OFF | Mesin AI tidak terjangkau — tahap AI memakai cadangan template |
+| ✕ n galat | Ada kegagalan teknis terbaru (arahkan kursor untuk melihat) |
+| ⚑ n APPROVAL | Jumlah kampanye menunggu TTD Bos — klik untuk membuka baki |
+
+---
+
+## 4. Bergerak di kantor
+
+| Aksi | Cara |
+|---|---|
+| Jalan (avatar Bos) | Klik lantai, atau **W A S D** |
+| Teleport ke ruangan | Tombol **1–8**, atau klik nama ruangan di sidebar kiri |
+| Geser kamera | Drag dengan klik kiri |
+| Putar kamera | Drag dengan klik kanan |
+| Zoom | Scroll |
+| Kamera ikut Bos | Tombol **🎯 Ikuti Bos** (mati otomatis saat Anda menggeser kamera) |
+| Kembali ke tampilan awal | **⟲** |
+| Efek glow neon | **✦** (mati otomatis bila komputer melambat) |
+| Jeda / kecepatan simulasi | **⏸ / 1x 2x 4x** |
+| Interaksi | Klik **agent** (kartu karakter + chat) atau **objek** di ruangan (lihat tabel bab 5) |
+| Tutup dialog/overlay | **Esc** atau ✕ |
+| Upload cepat | **Seret berkas ke lantai kantor** |
+
+Arahkan kursor ke objek untuk melihat namanya; objek yang bisa dibuka bertuliskan *klik untuk buka*.
+
+---
+
+## 5. Ruangan, agent, dan 9 tahap
+
+| Tombol | Ruangan | Tahap | Agent | Objek yang bisa diklik |
+|---|---|---|---|---|
+| 1 | Ruang Arsip Data | 1 · Pengumpulan data | **Data** | Panel server / Scanner / Kotak masuk → Pusat Data · Papan log → Konsol pemicu |
+| 2 | Menara Pengamat | 2 · Cek ombak eksternal | **Scout** | Dinding monitor → Intel pasar |
+| 3 | Ruang Strategi | 3 · Tujuan program · 4 · Kalender | **Strategi**, **Kalender** | Papan tulis → buat kampanye · Kalender dinding → Kalender |
+| 4 | Ruang Keuangan / Brankas | 5 · Kelayakan promo | **Kalkulus** | Meteran margin → cek diskon |
+| 5 | Ruang Bos · Approval | 6 · Persetujuan manusia | **Anda (Bos)** | Meja Bos / Baki persetujuan → dokumen persetujuan |
+| 6 | Studio Desain | 7 · Desain materi | **Desainer** | — |
+| 7 | Studio Siaran | 8 · Publikasi | **Poster** | Terminal FB / IG / TikTok / WA |
+| 8 | War Room PDCA | 9 · Monitoring | **Pemantau** | Layar radar / Roda PDCA → War Room |
+
+---
+
+## 6. Alur kampanye dari awal sampai akhir
+
+Inilah yang terjadi untuk setiap kampanye, dan apa yang Anda lihat di kantor:
+
+| Tahap | Yang dikerjakan sistem | Yang terlihat |
+|---|---|---|
+| **1 · Data** | Mengumpulkan item slow-moving dari berkas/API | Agent Data ke scanner; ruang Arsip menyala |
+| **2 · Cek ombak** | Memakai hasil scan intel ≤24 jam (atau data contoh) | Scout ke dinding monitor |
+| **3 · Strategi** | AI menyusun headline, pesan, kanal, CTA, audiens | Strategi ke papan tulis; gelembung teks AI di atas kepalanya |
+| **4 · Kalender** | Menjadwalkan (insidental: mulai lusa; tahunan: H-5 gajian) | Kalender ke kalender dinding |
+| **5 · Kelayakan** | Hitung net margin per item. **Diskon > 30% atau margin < 20% → DITOLAK** | Kalkulus ke meteran; layar NET MARGIN |
+| **6 · Approval** | **Berhenti.** Menunggu keputusan Bos | Map ditaruh di baki Bos; ruang Bos berkedip merah; "n menunggu TTD" |
+| **7 · Desain** | Membuat draf aset | Desainer menjemput map dari baki |
+| **8 · Publikasi** | Cek bentrok jadwal (IAT), jadwalkan ke kanal | Poster ke terminal siaran |
+| **9 · PDCA** | Hitung capaian plan vs actual | Pemantau ke radar; stempel **SELESAI**; laporan dibawa ke Arsip |
+
+Setiap pindah tahap, agent tahap sebelumnya **berjalan membawa map kuning** ke ruangan berikutnya. Stempel
+3D muncul saat **DISETUJUI**, **REVISI**, **DITOLAK**, atau **SELESAI**.
+
+Cabang:
+- **Ditolak di Tahap 5** → map dikembalikan ke Ruang Strategi; kampanye diarsipkan. Buat ulang dengan diskon
+  yang masuk koridor.
+- **Minta Revisi di Tahap 6** → kembali ke Tahap 3 dengan catatan Anda; AI menyusun ulang lalu kembali ke baki.
+- **Tolak di Tahap 6** → diarsipkan.
+
+---
+
+## 7. Memasukkan data — Pusat Data & API
+
+Buka lewat tab **DATA**, objek di Ruang Arsip, atau dengan menyeret berkas ke lantai kantor.
+
+### 7.1 Tab 1 · Integrasi API (Bos)
+1. Isi **Nama koneksi**, **URL** (`https://…`), **jenis auth** (Bearer / API Key / Basic `user:pass` /
+   Tanpa auth), **token**, dan **polling** (per jam / harian / realtime).
+2. Klik **＋ Tambah Endpoint**, lalu **▶ Test & Ingest**.
+3. Jika berhasil: lampu hijau, jumlah baris, **akurasi skema**, dan pemetaan kolom tampil.
+
+- Token tidak pernah ditampilkan lagi (selalu `••••`).
+- **Per jam / harian**: server menarik data ulang otomatis.
+- **Realtime**: sistem menampilkan alamat webhook dan `X-Webhook-Secret` untuk dikonfigurasi di sistem
+  WMS/POS Anda.
+- Setiap data API masuk diperiksa **pemicu stok mengendap** (bab 9).
+
+### 7.2 Tab 2 · Upload Berkas
+Format: **.xlsx, .csv** (langsung dibaca), **.pdf, .png, .jpg, .webp, .docx** (dibaca AI/OCR), **.txt**.
+Maks 5 MB.
+
+1. Klik atau seret berkas ke kotak (atau ke lantai kantor).
+2. Tabel langsung terbaca; **foto nota / laporan / flyer** menampilkan "OCR berjalan…" (30–90 detik), lalu
+   badge **OCR Hermes** dan ringkasan isi.
+3. Periksa **chip pemetaan kolom**: hijau = dikenali, merah = kolom wajib tidak ditemukan.
+4. Jika pemicu data-masuk aktif (default), kampanye **otomatis** dibuat — kartu berubah menjadi
+   *✓ Terkirim ke Tahap 1 · CMP-…*. Jika tidak, klik **🚀 Proses & Kirim ke Stage 1**, isi nama, tujuan,
+   jenis jadwal, diskon usulan, lalu **Kirim**.
+5. OCR gagal? Klik **🔎 Ekstrak dengan Hermes (OCR)** untuk mencoba lagi.
+
+### 7.3 Kolom yang dikenali otomatis
+Minimal butuh **stok** dan **HPP**. Nama kolom tidak harus persis:
+
+| Data | Contoh nama kolom yang dikenali |
+|---|---|
+| SKU | SKU, Kode, Kode Barang, Kode Produk, Item Code, Product Code, ID Produk, Barcode, PLU |
+| Nama | Nama, Nama Barang, Nama Produk, Product, Item, Deskripsi |
+| Stok (**wajib**) | Stok, Stock, Qty, Quantity, Inventory, Stock_Count, Jumlah, Persediaan, On Hand, Sisa Stok |
+| HPP (**wajib**) | HPP, Harga Pokok, Modal, Harga Modal, Cost, COGS, Harga Beli, Buy Price |
+| Harga jual | Harga, Harga Jual, Price, Selling Price, Retail Price, Sell Price (jika tidak ada: HPP × 1,5) |
+| Hari idle | Umur Stok, Aging, Days Idle, Hari Idle, Days Since Sale |
+
+Format angka seperti `Rp 12.500`, `12,500`, `1.234,5` dibaca dengan benar. Baris tanpa stok/HPP dilewati.
+
+### 7.4 Tab 3 · Data Stream Log
+Riwayat semua koneksi dan upload: status, jumlah baris, waktu, dan siapa pengunggahnya.
+
+---
+
+## 8. Membuat kampanye manual — Papan Tulis Strategi
+
+Klik **papan tulis** di Ruang Strategi:
+1. Pilih tujuan: 🎯 Akuisisi · 🤝 Bonding · 🔄 Reaktivasi.
+2. Isi nama kampanye, pilih jadwal tahunan / insidental, geser diskon.
+3. Klik **🚀 Generate & Jalankan (Tahap 3→9)**.
+
+Tanpa data upload/API, perhitungan memakai **inventori sampel** dan ditandai demikian di kartu persetujuan.
+
+---
+
+## 9. Pemicu otomatis
+
+Tab **PEMICU** (atau papan log di Ruang Arsip). Bos dapat mengubah dan **💾 Simpan aturan**.
+
+| Pemicu | Kapan aktif | Pengaturan |
+|---|---|---|
+| 📥 **Data masuk** | Setiap upload tabel / hasil OCR yang punya stok+HPP | diskon, tujuan |
+| 📦 **Stok mengendap** | Setiap data API masuk: SKU idle ≥ N hari **dan** stok ≥ M unit → kampanye clearance khusus SKU itu (maks 1×/sumber/hari) | N hari, M unit, diskon · **⚡ Picu sekarang** |
+| ⏰ **Waktu** | Sebulan sekali pada tanggal & jam WIB (default tgl 20 09:00 = 5 hari sebelum gajian) | tanggal, jam, menit, diskon · **⚡ Picu sekarang** |
+| 🔁 **Polling API** | Menarik ulang endpoint per jam / harian | on/off |
+
+Bagian **Riwayat pemicu** menunjukkan apa yang aktif, kapan, dan kampanye yang dibuat.
+
+---
+
+## 10. Approval Gate — meninjau dan menandatangani (Bos)
+
+Buka lewat **⚑ n APPROVAL** di top bar, meja/baki di Ruang Bos, atau kartu di kolom *Pending Approval*
+pada Pipeline. Jika ada beberapa kampanye, pilih lewat tab di atas dokumen.
+
+### Checklist sebelum menandatangani
+1. **Ringkasan rencana** — target audiens, jenis & tanggal jadwal, headline/pesan/kanal/CTA.
+   Label *(disusun Hermes)* = dari AI; *(template)* = cadangan saat AI tidak tersedia.
+2. **Sumber data** — dari berkas/API mana. Label kuning **angka dari inventori sampel** berarti angka
+   belum dari data asli Anda.
+3. **Kalkulasi finansial** — badge **hijau** wajib untuk keduanya: diskon ≤ 30% dan net margin ≥ 20%.
+   Jika ada yang merah, tombol Setujui terkunci (server juga menolak).
+4. **Preview aset** — dibuat setelah disetujui (Tahap 7).
+5. **Riwayat revisi** — catatan revisi sebelumnya.
+
+### Keputusan
+| Tombol | Syarat | Akibat |
+|---|---|---|
+| ✅ **SETUJUI & TTD** | Gambar tanda tangan di kotak TTD (nama otomatis dari akun Anda) | Lanjut Tahap 7–9; TTD tersimpan di kampanye |
+| 📝 **MINTA REVISI** | Isi catatan revisi | Kembali ke Tahap 3 dengan catatan Anda |
+| ❌ **TOLAK** | — | Kampanye diarsipkan |
+
+Kotak TTD: gambar dengan mouse/jari; **Hapus** untuk mengulang. Staf melihat dokumen tetapi tanpa tombol
+dan kotak TTD.
+
+---
+
+## 11. Pipeline (Kanban)
+
+Tab **PIPELINE** atau tombol **P**. Enam kolom sesuai PRD:
+*Backlog & Raw Data* (T1–2) · *Planning & Financials* (T3–5) · *Pending Approval Gate* (T6, menyala merah
+bila ada antrean) · *Asset Generation* (T7) · *Publishing & Schedule* (T8) · *Active Monitoring / PDCA* (T9).
+
+- Klik kartu → kamera meluncur ke ruangan yang sedang menanganinya; kartu Tahap 6 langsung membuka
+  dokumen persetujuan.
+- Strip **Diarsipkan** di bawah berisi kampanye yang ditolak.
+- Kartu tidak bisa diseret: tahap dijalankan sistem, keputusan Anda lewat Approval Gate.
+
+---
+
+## 12. Kalender Program
+
+Tab **KALENDER** atau kalender dinding di Ruang Strategi.
+- Hijau = **gajian (tgl 25)** · kuning = **H-5 gajian (tgl 20)** · merah = libur nasional bertanggal tetap
+  (1 Jan, 1 Mei, 1 Jun, 17 Agu, 25 Des) · garis ungu + angka = hari yang terisi jadwal kampanye.
+- Daftar di bawah kalender: semua kampanye terjadwal beserta statusnya.
+- Libur bergerak (Idul Fitri, Imlek, Nyepi, Waisak, dll.) **belum dimuat** — perhatikan manual.
+
+---
+
+## 13. Menara Pengamat — intel pasar
+
+Klik dinding monitor di Menara Pengamat.
+1. Ketik topik (mis. *promo kopi susu & minuman kemasan*), klik **🔍 Scan Web**.
+2. Agent Scout mencari lewat web publik (30–90 detik).
+3. Hasil: ringkasan + maks 5 temuan dengan **sumber ↗** dan tanggal terbit.
+
+Hasil scan dipakai otomatis di Tahap 2 selama 24 jam. Selalu buka tautan sumber dan cek tanggalnya
+sebelum mengambil keputusan.
+
+---
+
+## 14. Meteran Margin
+
+Klik meteran di Ruang Keuangan untuk simulasi cepat: geser diskon → **Cek Kelayakan** → LOLOS/DITOLAK
+dengan net margin. Perhitungan memakai inventori sampel (bukan kampanye tertentu).
+
+---
+
+## 15. War Room PDCA & KPI
+
+Tab **PDCA** atau radar di War Room.
+
+| KPI (PRD §7) | Target |
+|---|---|
+| Akurasi ekstraksi skema | > 95% |
+| Kepatuhan finansial (kampanye disetujui dalam koridor diskon/margin) | 100% |
+| Kampanye selesai / ditolak | — |
+| Rata-rata capaian PDCA | ≥ 90% *on track* |
+
+Per kampanye tampil bar **views, interaksi, konversi, omzet**: aktual vs rencana, garis putih = target.
+**Saat ini angka PDCA adalah angka demo** (label *demo*) sampai API media sosial/POS tersambung.
+
+---
+
+## 16. Chat dengan agent
+
+Klik agent (di kantor atau sidebar kiri) → tab **💬 Chat**. Tanyakan, misalnya:
+- *"Kampanye mana yang masih menunggu TTD?"* (ke Strategi)
+- *"Kenapa kampanye Ramadan ditolak?"* (ke Kalkulus)
+
+Agent menjawab berdasarkan data kampanye saat ini (±10–20 detik); jawabannya juga muncul sebagai gelembung
+di atas kepalanya. Riwayat chat hanya bertahan selama halaman terbuka (hilang bila halaman di-reload).
+
+---
+
+## 17. Demo 3 jalur
+
+Tombol **▶ DEMO 3 JALUR** membuat tiga kampanye contoh (skenario PRD §6.2):
+1. **Lolos** — diskon 25%, menunggu TTD Anda.
+2. **Ditolak** — diskon 35% (> 30%), berhenti di Tahap 5.
+3. **Revisi** — diskon 28%; cobalah *Minta Revisi* lalu *Setujui*.
+
+Kampanye demo adalah kampanye sungguhan di sistem (ikut tercatat di pipeline & KPI).
+
+---
+
+## 18. Membaca status & indikator
+
+**Label di atas agent**
+
+| Label | Arti |
+|---|---|
+| STANDBY | Menganggur |
+| TRANSIT | Sedang berjalan (sering membawa map kampanye) |
+| EXECUTING / nama tool (mis. `calc_margin`) | Sedang mengerjakan tahapnya |
+| THINKING / `hermes` | Menunggu AI berpikir |
+| WAITING | Menunggu |
+
+Cincin di kaki agent berwarna sama dengan statusnya. Ruangan **menyala** ketika agentnya bekerja.
+
+**Status kampanye**
+
+| Status | Arti |
+|---|---|
+| RUNNING | Sedang diproses |
+| PAUSED_FOR_HUMAN_VALIDATION | Menunggu TTD Bos |
+| APPROVED | Disetujui, lanjut T7–T9 |
+| REVISION | Kembali ke Strategi |
+| REJECTED | Diarsipkan |
+| DONE | Selesai sampai PDCA |
+
+**Quest log (panel kanan bawah)**: ⚑ tugas untuk Bos, ⚠ peringatan/pemicu, ✅ selesai. Klik item ⚑ untuk
+membuka baki persetujuan.
+
+---
+
+## 19. Batasan saat ini
+
+- **Tahap 7 (desain)** membuat nama draf aset, belum gambar sungguhan.
+- **Tahap 8 (publikasi)** default **mock** — tidak ada yang diposting. Mode live baru mendukung Facebook Page
+  (perlu diaktifkan admin); Instagram, TikTok, WhatsApp belum.
+- **Angka PDCA** masih demo.
+- **Libur bergerak** belum ada di kalender.
+- **Cek bentrok jadwal (IAT)** hanya membandingkan kampanye di sistem ini; sistem IAT perusahaan belum
+  tersambung.
+- **Chat, OCR, scan web** butuh mesin AI aktif dan memakan 10–90 detik.
+
+---
+
+## 20. Pertanyaan umum
+
+**Kampanye saya langsung ditolak.** Diskon > 30% atau net margin < 20%. Lihat Activity stream/Quest log
+untuk alasannya, lalu buat ulang dengan diskon lebih kecil.
+
+**Tombol SETUJUI abu-abu.** Salah satu badge finansial merah, atau Anda login sebagai Staf.
+
+**Upload ditolak "kolom wajib tidak ditemukan".** Tambahkan kolom stok dan HPP (lihat tabel 7.3).
+
+**Foto nota tidak terbaca.** Pastikan foto tegak, terang, dan tabelnya jelas; klik *Ekstrak dengan Hermes*
+lagi. Jika tetap gagal, ketik ulang ke Excel/CSV.
+
+**Strategi bertuliskan "(template)".** Mesin AI sedang tidak tersedia (lihat ⚠ HERMES OFF). Anda boleh
+meminta revisi saat AI kembali normal.
+
+**Kanan atas "○ MOCK".** Anda sedang membuka versi simulasi; hubungi admin.
+
+**Tiba-tiba diminta login lagi.** Server baru di-restart atau sesi 12 jam habis. Data tetap aman.
+
+**Kantor terasa lambat.** Matikan efek ✦, kecilkan zoom, tutup tab browser lain. Disarankan layar ≥ 1280 px
+dan browser Chrome/Edge terbaru.
+
+---
+
+## 21. Glosarium
+
+| Istilah | Arti |
+|---|---|
+| Approval Gate | Tahap 6: jeda wajib menunggu keputusan & TTD pimpinan |
+| Bridge | Server penghubung kantor dengan mesin AI dan data |
+| Hermes | Mesin AI (reasoning, OCR/vision, pencarian web) |
+| Data-inflow | Pemicu ketika data baru diunggah |
+| Slow-moving / stok mengendap | Barang yang lama tidak terjual |
+| Net margin | (Pendapatan − HPP) ÷ pendapatan setelah diskon |
+| HPP | Harga pokok penjualan / modal per unit |
+| PDCA | Plan–Do–Check–Act: evaluasi hasil kampanye untuk siklus berikutnya |
+| IAT | Sistem pengecekan agar promo/jadwal posting tidak bentrok |
+| OCR | Membaca teks/angka dari gambar atau PDF |
+| Mock | Mode simulasi tanpa aksi sungguhan |

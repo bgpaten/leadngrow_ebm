@@ -44,13 +44,16 @@ class Hermes:
         except httpx.HTTPError:
             return False
 
-    async def run(self, prompt: str, instructions: str = "", on_event: EventCb | None = None) -> str:
+    async def run(self, prompt: str, instructions: str = "", on_event: EventCb | None = None,
+                  session_id: str | None = None) -> str:
         """Start a run and stream its events; returns the final output text."""
         if not self.enabled:
             raise HermesError("Hermes disabled")
         body: dict[str, Any] = {"input": prompt}
         if instructions:
             body["instructions"] = instructions
+        if session_id:
+            body["session_id"] = session_id
         timeout = httpx.Timeout(self.timeout, connect=5)
         try:
             async with httpx.AsyncClient(timeout=timeout, headers=self._headers) as c:

@@ -1,12 +1,8 @@
-import { aStar } from './pathfinding'
-import { useOffice, AGENT_SEEDS, roomForStage } from './store'
+import { useOffice } from './store'
+import { AGENT_FOR_STAGE } from './map'
+import { resetMovement } from './movement'
 import { hermesClient, DEMO_BRANCHES } from '../services/hermesClient'
-import type { Campaign, CampaignDraft, Agent } from './types'
-
-const AGENT_FOR_STAGE: Record<number, string> = {
-  1: 'data', 2: 'scout', 3: 'strategi', 4: 'kalender', 5: 'kalkulus',
-  7: 'desainer', 8: 'poster', 9: 'pemantau',
-}
+import type { Campaign, CampaignDraft } from './types'
 
 const waitForApproval = (id: string): Promise<'APPROVE' | 'REVISE' | 'REJECT'> =>
   new Promise(resolve => {
@@ -29,28 +25,18 @@ const stageNames = [
   'Validasi Margin', 'Approval Pimpinan', 'Buat Materi', 'Publikasi', 'Monitoring PDCA',
 ]
 
-// Convert campaign stage -> agent home tile (where the carrier walks to).
-function agentHome(id: string) {
-  return AGENT_SEEDS.find(a => a.id === id)?.home ?? { x: 20, y: 16 }
-}
-
-async function walkAgentTo(agentId: string, target: { x: number; y: number }, speed: number) {
-  const s = useOffice.getState()
-  const agent = s.agents.find(a => a.id === agentId)
-  if (!agent) return
-  const path = aStar(agent.pos, target)
-  s.patchAgent(agentId, { path, state: path.length ? 'walking' : 'working' })
-  for (const step of path) {
-    // respect pause
-    while (!useOffice.getState().playing) await new Promise(r => setTimeout(r, 120))
-    await new Promise(r => setTimeout(r, 120 / speed))
-    useOffice.getState().patchAgent(agentId, { pos: step })
+// Movement is owned by game/choreography.ts (it reacts to the stage/state
+// changes below); the simulation only advances state and paces itself.
+const pause = async (ms: number) => {
+  let left = ms
+  while (left > 0) {
+    await new Promise(r => setTimeout(r, 100))
+    if (useOffice.getState().playing) left -= 100 * useOffice.getState().speed
   }
 }
 
 export async function runCampaignFlow(campaign: Campaign) {
   const store = () => useOffice.getState()
-  const speed = () => store().speed
   const log = (text: string) => store().addTerminal(text, 'info')
 
   store().addQuest({ text: `Kampanye baru: ${campaign.title}`, kind: 'info', roomId: 1 })
@@ -64,14 +50,14 @@ export async function runCampaignFlow(campaign: Campaign) {
     store().patchCampaign(campaign.id, { stage })
     log(`campaign.stageChanged  ${campaign.id} → stage ${stage} (${stageNames[stage]})`)
 
-    // Agent walks to its desk, then "works" on the campaign.
-    const agentId = AGENT_FOR_STAGE[stage] ?? 'data'
-    store().patchAgent(agentId, { currentCampaignId: campaign.id, state: 'walking' })
-    await walkAgentTo(agentId, agentHome(agentId), speed())
-    store().patchAgent(agentId, { state: 'working' })
-    store().addTerminal(`agent.stateChanged  ${agentId} → working`, 'ok')
+    // The stage owner "works" on it (the choreography walks it to its workspot).
+    const agentId = AGENT_FOR_STAGE[stage] // undefined at stage 6: the human gate
+    if (agentId) {
+      store().patchAgent(agentId, { currentCampaignId: campaign.id, state: 'working' })
+      store().addTerminal(`agent.stateChanged  ${agentId} → working`, 'ok')
+    }
 
-    await new Promise(r => setTimeout(r, 500 / speed()))
+    await pause(2600)
 
     // Business rules.
     if (stage === 5) {
@@ -89,7 +75,6 @@ export async function runCampaignFlow(campaign: Campaign) {
 
     if (stage === 6) {
       store().patchCampaign(campaign.id, { status: 'PAUSED_FOR_HUMAN_VALIDATION' })
-      store().patchAgent(agentId, { state: 'waiting' })
       store().addQuest({ text: `Menunggu TTD Bos · ${cur.title}`, kind: 'task', roomId: 6 })
       store().addTerminal('campaign.paused  PAUSED_FOR_HUMAN_VALIDATION  → Ruang Bos', 'warn')
       const decision = await waitForApproval(campaign.id)
@@ -105,7 +90,6 @@ export async function runCampaignFlow(campaign: Campaign) {
         })
         store().addQuest({ text: `Revisi diminta · ${cur.title} — kembali ke Ruang Strategi`, kind: 'task', roomId: 3 })
         stage = 3 // loop back to strategy, then flows forward again
-        await walkAgentTo('strategi', agentHome('strategi'), speed())
         // keep the same campaign, but remember a revision happened
         continue
       }
@@ -120,11 +104,10 @@ export async function runCampaignFlow(campaign: Campaign) {
     if (stage === 9) {
       store().patchCampaign(campaign.id, { status: 'DONE' })
       store().addQuest({ text: `Selesai · ${cur.title} — laporan kembali ke Ruang Arsip`, kind: 'success', roomId: 9 })
-      // Loop the report back to stage 1 physically.
-      await walkAgentTo('data', agentHome('data'), speed())
       store().addTerminal('report returned to Ruang Arsip (loop Tahap 9 → 1)', 'ok')
       break
     }
+    if (agentId) store().patchAgent(agentId, { state: 'idle', currentCampaignId: null })
     stage++
   }
   store().patchAgent(agentIdSafe(stage), { state: 'idle', currentCampaignId: null })
@@ -163,6 +146,7 @@ function inputLabel(d: CampaignDraft) { return `${d.objective} · ${d.title}` }
 export async function runSimulation() {
   const s = useOffice.getState()
   if (s.simRunning) return
+  resetMovement()
   s.reset()
   useOffice.getState().setDialog({ kind: null })
   useOffice.setState({ simRunning: true })

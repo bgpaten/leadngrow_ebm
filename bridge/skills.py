@@ -17,6 +17,7 @@ SKILL_FILES = {
     "scraper": ("scraper", "scraper.py"),
     "pdca_metrics": ("pdca-metrics", "pdca_metrics.py"),
     "trigger_engine": ("trigger-engine", "trigger_engine.py"),
+    "parse_file": ("parse-file", "parse_file.py"),
 }
 
 

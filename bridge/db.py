@@ -14,6 +14,15 @@ CREATE TABLE IF NOT EXISTS campaigns (
   data TEXT NOT NULL,
   updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sources (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -50,6 +59,40 @@ class Store:
         with self._lock:
             rows = self._conn.execute("SELECT data FROM campaigns ORDER BY json_extract(data,'$.createdAt')").fetchall()
         return [json.loads(r[0]) for r in rows]
+
+    # data sources (API endpoints + uploaded files) ----------------------
+    def save_source(self, src: dict[str, Any]) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO sources(id, data, created_at) VALUES(?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+                (src["id"], json.dumps(src, ensure_ascii=False), src.get("createdAt", time.time())),
+            )
+
+    def get_source(self, sid: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT data FROM sources WHERE id=?", (sid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT data FROM sources ORDER BY created_at").fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_source(self, sid: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM sources WHERE id=?", (sid,))
+
+    # settings (trigger rules, intel cache, dedupe keys) -----------------
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            row = self._conn.execute("SELECT data FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("INSERT INTO settings(key, data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
+                               (key, json.dumps(value, ensure_ascii=False)))
 
     # events ------------------------------------------------------------
     def log_event(self, ev: dict[str, Any]) -> None:

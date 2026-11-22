@@ -118,6 +118,50 @@ export const WORKSTATIONS: { agentId: string; x: number; y: number }[] = [
   { agentId: 'pemantau', x: 33, y: 17 },
 ]
 
+/**
+ * Workspots: the tile in front of the room prop an agent uses while working
+ * (scanner, monitor wall, whiteboard, calendar, margin gauge, easel, antenna,
+ * radar). Agents face the prop (-y) when standing here.
+ */
+export const WORKSPOTS: Record<string, { x: number; y: number }> = {
+  data: { x: 5, y: 4 },
+  scout: { x: 14, y: 4 },
+  strategi: { x: 20, y: 4 },
+  kalender: { x: 25, y: 4 },
+  kalkulus: { x: 34, y: 4 },
+  desainer: { x: 2, y: 16 },
+  poster: { x: 17, y: 20 },
+  pemantau: { x: 28, y: 16 },
+}
+
+/** Tile in front of the Bos approval tray (inbox at 22,12): campaigns wait here at stage 6. */
+export const TRAY = { x: 22, y: 13 }
+
+/** Stage -> agent that owns it (stage 6 is the human gate). */
+export const AGENT_FOR_STAGE: Record<number, string> = {
+  1: 'data', 2: 'scout', 3: 'strategi', 4: 'kalender', 5: 'kalkulus',
+  7: 'desainer', 8: 'poster', 9: 'pemantau',
+}
+
+/** Stage -> room id. */
+export const ROOM_FOR_STAGE: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 6, 7: 7, 8: 8, 9: 9 }
+
+export type DecorKind = 'plant' | 'sofa' | 'rug' | 'cooler'
+
+/** Visual furniture. `solid` items block their tiles (placed off every walking route). */
+export const DECOR: { kind: DecorKind; x: number; y: number; w?: number; h?: number; color?: string }[] = [
+  { kind: 'plant', x: 7, y: 8 }, { kind: 'plant', x: 16, y: 8 }, { kind: 'plant', x: 26, y: 8 },
+  { kind: 'plant', x: 37, y: 8 }, { kind: 'plant', x: 24, y: 16 }, { kind: 'plant', x: 9, y: 20 },
+  { kind: 'plant', x: 21, y: 21 }, { kind: 'plant', x: 37, y: 20 },
+  { kind: 'sofa', x: 15, y: 16, w: 2 },
+  { kind: 'cooler', x: 0, y: 12 },
+  { kind: 'rug', x: 18, y: 14, w: 5, h: 2, color: '#e05c5c' },
+  { kind: 'rug', x: 21, y: 6, w: 5, h: 2, color: '#8b6bd6' },
+  { kind: 'rug', x: 31, y: 17, w: 4, h: 3, color: '#4ac26a' },
+  { kind: 'rug', x: 3, y: 5, w: 4, h: 2, color: '#2dd4bf' },
+]
+const isSolidDecor = (k: DecorKind) => k !== 'rug'
+
 export function getRoom(id: number): Room { return ROOMS.find(r => r.id === id) ?? ROOMS[0] }
 
 export function roomAt(x: number, y: number): Room | undefined {
@@ -142,6 +186,7 @@ export function buildSolidGrid(): boolean[][] {
     }
   }
   for (const w of WORKSTATIONS) grid[w.y][w.x] = true
+  for (const d of DECOR) if (isSolidDecor(d.kind)) for (let i = 0; i < (d.w ?? 1); i++) grid[d.y][d.x + i] = true
   return grid
 }
 

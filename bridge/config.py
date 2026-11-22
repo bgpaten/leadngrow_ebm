@@ -11,7 +11,11 @@ log = logging.getLogger("bridge.config")
 
 BRIDGE_DIR = Path(__file__).resolve().parent
 REPO_DIR = BRIDGE_DIR.parent
-DEFAULT_PROFILE_CONFIG = Path.home() / "AppData" / "Local" / "hermes" / "profiles" / "leadngrow" / "config.yaml"
+_PROFILE_CANDIDATES = [
+    Path.home() / "AppData" / "Local" / "hermes" / "profiles" / "leadngrow" / "config.yaml",  # Windows desktop install
+    Path.home() / ".hermes" / "profiles" / "leadngrow" / "config.yaml",                       # Linux / macOS / VPS
+]
+DEFAULT_PROFILE_CONFIG = next((p for p in _PROFILE_CANDIDATES if p.exists()), _PROFILE_CANDIDATES[-1])
 
 
 def _load_dotenv(path: Path) -> None:
@@ -58,7 +62,14 @@ class Settings:
     hermes_timeout: float = 150.0
     db_path: Path = BRIDGE_DIR / "data" / "leadngrow.db"
     skills_dir: Path = REPO_DIR / "hermes-profile" / "skills"
-    stage_delay: float = 1.2  # seconds between stages so the office visibly progresses
+    stage_delay: float = 2.5  # seconds between stages so couriers can walk the folder over
+    scheduler_enabled: bool = True  # time trigger + API polling loop
+    bos_code: str = ""      # BOS_ACCESS_CODE — empty with STAFF_ACCESS_CODE empty = auth off (dev)
+    staff_code: str = ""    # STAFF_ACCESS_CODE
+    cookie_secure: bool = False  # COOKIE_SECURE=1 behind HTTPS
+    publish_mode: str = "mock"  # PUBLISH_MODE=live enables real posting for configured channels
+    meta_page_id: str = ""
+    meta_page_token: str = ""
     max_discount_pct: float = 30.0
     target_margin_pct: float = 20.0
 
@@ -76,4 +87,11 @@ class Settings:
             hermes_timeout=float(os.environ.get("HERMES_TIMEOUT", cls.hermes_timeout)),
             db_path=Path(os.environ.get("BRIDGE_DB", BRIDGE_DIR / "data" / "leadngrow.db")),
             stage_delay=float(os.environ.get("STAGE_DELAY", cls.stage_delay)),
+            scheduler_enabled=os.environ.get("SCHEDULER", "1") not in ("0", "false", "off"),
+            bos_code=os.environ.get("BOS_ACCESS_CODE", ""),
+            staff_code=os.environ.get("STAFF_ACCESS_CODE", ""),
+            cookie_secure=os.environ.get("COOKIE_SECURE", "0") in ("1", "true", "on"),
+            publish_mode=os.environ.get("PUBLISH_MODE", "mock"),
+            meta_page_id=os.environ.get("META_PAGE_ID", ""),
+            meta_page_token=os.environ.get("META_PAGE_TOKEN", ""),
         )

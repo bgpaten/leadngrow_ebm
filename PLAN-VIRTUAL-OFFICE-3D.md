@@ -253,55 +253,134 @@ Ini membuktikan tool deterministik harus dipanggil langsung oleh bridge.
   membawa map kampanye — itu bagian M2. Aset T7, publish T8, dan angka PDCA T9 masih placeholder/demo
   (diberi label di UI & payload).
 
-### M2 — Office 3D ala Claw3D (7–10 hari)
-- [ ] Interior per ruang (low-poly, instanced): meja, kursi, monitor bercahaya, rak server, brankas, papan tulis,
-      kalender dinding, antena, radar. Gunakan `InstancedMesh`/`Merged` drei untuk perabot berulang.
-- [ ] Karakter agent: tingkatkan chibi ke model GLTF ringan (mis. dari Kenney/Quaternius, lisensi CC0) dengan
-      animasi idle/walk/type via `useAnimations`; fallback ke chibi prosedural yang sudah ada.
-- [ ] Gelembung status `<Html>` (tool aktif, progress), label nama, ring warna state, map kampanye di tangan.
-- [ ] Event-driven cues: lampu ruang menyala saat aktif, monitor menampilkan teks stream (`agent.message`),
-      alarm trigger, confetti/stempel saat approve/reject.
-- [ ] Kamera: mode isometrik / follow / orbit; transisi halus (`CameraControls.setLookAt` dengan transition).
-- [ ] Post-processing hemat: Bloom ringan untuk neon, matikan otomatis jika FPS < 45 (`PerformanceMonitor` drei).
-- [ ] Siang/malam mengikuti jam (Asia/Jakarta) — opsional.
-- **DoD:** Demo 3 jalur terlihat "hidup" seperti Claw3D: agent jalan antar ruang membawa map, layar monitor
-  ber-stream, ruang Bos berkedip saat ada antrean; ≥50 FPS di iGPU laptop.
+### M2 — Office 3D ala Claw3D (7–10 hari) — ✅ selesai 22 Nov 2026
+- [x] **Koreografi fisik** (`game/choreography.ts` + `game/movement.ts`), sama untuk mode mock & bridge karena
+      hanya mengamati store:
+      - agent `working` → berjalan ke *workspot*-nya (scanner, dinding monitor, papan tulis, kalender, meteran
+        margin, easel, antena, radar) dan menghadap prop;
+      - tahap p → n → agent(p) membawa map kampanye ke ruang n, lalu pulang; T5 → T6: Kalkulus menaruh map di
+        baki Bos; keluar dari T6 (setuju/revisi): agent tujuan menjemput map dari baki;
+      - DITOLAK di T5 → map dibawa kembali ke Ruang Strategi; DONE → Pemantau membawa laporan PDCA ke Arsip.
+      Satu antrean per agent (maks 3 aksi tertunda) supaya dua sistem tidak berebut posisi dan scene tidak
+      tertinggal jauh dari backend. Simulasi mock kini hanya mengubah state (tidak menggerakkan agent).
+- [x] Cue berbasis event: ruang menyala saat agent-nya bekerja; Ruang Bos berkedip + tumpukan map dan badge
+      "n menunggu TTD" di baki; stempel 3D DISETUJUI / REVISI / DITOLAK / SELESAI; layar prop menampilkan
+      data hidup (headline strategi, jadwal, net margin, PDCA); gelembung teks Hermes (JSON dibersihkan).
+- [x] Interior: tanaman, sofa Bos, karpet, dispenser, layar tren besar di Menara Pengamat, tanda ON AIR,
+      ticker Keuangan, lampu status War Room. Dekor solid ditempatkan di luar semua rute (26 titik penting
+      dicek saling terjangkau).
+- [x] Kamera: tombol 🎯 Ikuti Bos (mati otomatis saat kamera digeser manual), ⟲ reset ke isometrik awal,
+      orbit klik-kanan (sudah dari M0).
+- [x] Bloom neon via `postprocessing` vanilla (`game3d/Bloom.tsx`); tombol ✦; `PerformanceMonitor` mematikan
+      bloom dan menurunkan DPR bila FPS < 45. Catatan: `@react-three/postprocessing` 3.2.2 di package.json butuh
+      R3F 9/React 19, jadi tidak dipakai.
+- [x] Pacing: langkah agent 100 ms/tile; `STAGE_DELAY` bridge default 2,5 dtk.
+- [x] Diuji 22 Nov: demo bridge (setuju, revisi dengan Hermes, tolak) dan demo mock; 60 FPS dengan bloom di
+      1440×900 (browser pane — belum diuji di iGPU laptop target).
+- [ ] Ditunda: model GLTF CC0 untuk karakter (butuh unduh aset — perlu izinmu), siang/malam, instancing
+      (belum perlu, FPS sudah 60).
+- Catatan: di mode bridge tahap berjalan lebih cepat dari jalan kaki, jadi agent sering terlihat "TRANSIT"
+  daripada bekerja di workspot. Naikkan `STAGE_DELAY` bila ingin lebih teatrikal.
 
-### M3 — Fitur PRD sebagai panel di dalam office (5–7 hari)
-- [ ] **Approval dialog (PRD §4.3) lengkap:** ringkasan tujuan & jenis jadwal, sumber data, diskon & net margin
-      (badge merah jika >30% / < target), preview aset, catatan revisi wajib untuk "Minta Revisi", TTD elektronik
-      (nama + timestamp; kanvas tanda tangan opsional). Validasi ganda di bridge.
-- [ ] **Overlay Pipeline (Kanban 6 kolom PRD §4.2)**: read-mostly, klik kartu → kamera ke agent; drag hanya
-      untuk kolom yang diizinkan (tidak boleh melompati T6).
-- [ ] **Data Center (PRD §4.1)**: Tab API (URL, auth Bearer/API Key/Basic, polling, Test), Tab Upload
-      (drag-drop .xlsx/.xls/.csv/.pdf/.png/.jpg/.webp/.docx/.txt — juga drop file langsung ke scene → agent Data
-      menjemput), pratinjau JSON tree, tombol "Proses & Kirim ke Stage 1", Data Stream Log (status koneksi,
-      riwayat upload + pengunggah + waktu).
-- [ ] **Kalender program (T4)**: kalender dinding Jan–Des dengan libur nasional & tanggal gajian + insidental.
-- [ ] **War Room PDCA (T9 + KPI §7)**: views, komentar, konversi, plan vs actual, kepatuhan diskon/margin 100%,
-      akurasi ekstraksi skema.
-- [ ] Chat dengan agent (ala Claw3D): klik agent → tab "Chat" ke sesi Hermes (`/api/sessions/{id}/chat/stream`)
-      melalui bridge.
-- **DoD:** Semua alur PRD §4 bisa dilakukan tanpa keluar dari office; skenario PRD §6.2 (pass/reject/revise)
-  berjalan di mode live.
+### M3 — Fitur PRD sebagai panel di dalam office (5–7 hari) — ✅ selesai 22 Nov 2026
+- [x] **Approval Gate (PRD §4.3)** `game/dialogs/Approval.tsx`: tab bila beberapa kampanye menunggu; target audiens
+      & jenis jadwal + tanggal, strategi (Hermes/template), sumber data (+ tanda "inventori sampel"), badge diskon/
+      margin merah bila di luar koridor, preview aset, riwayat revisi. **TTD elektronik**: nama penandatangan +
+      kanvas tanda tangan (wajib untuk Setujui) → PNG disimpan di kampanye (`signedBy`, `signedAt`, `signature`).
+      Catatan revisi wajib. Bridge tetap memvalidasi ulang (409).
+- [x] **Pipeline Kanban (PRD §4.2)** `game/PipelineOverlay.tsx`: 6 kolom PRD sebagai overlay kaca (tab PIPELINE /
+      tombol P); kolom Approval menyala bila ada antrean; klik kartu → kamera ke ruang yang menangani, kartu T6 →
+      langsung ke lembar approval; strip "Diarsipkan" untuk yang ditolak. **Sengaja read-only** (tanpa drag):
+      tahap dimiliki pipeline bridge, Bos bertindak lewat Approval Gate.
+- [x] **Data & API Center (PRD §4.1)** `game/dialogs/DataCenter.tsx` + `bridge/sources.py` + `bridge/ingest.py`:
+      - Tab API: nama, URL (http/https), Bearer / API Key / Basic, polling, **Test & Ingest** = GET sungguhan dari
+        bridge; token disimpan di SQLite bridge, tidak pernah dikirim balik (`••••`).
+      - Tab Upload: drop/klik, atau **drop berkas langsung ke lantai kantor 3D** (Bos teleport ke Arsip).
+        CSV (skill `parse_file`) & XLSX (pembaca stdlib, tanpa openpyxl) → **pemetaan header pintar**
+        (Stok/Inventory/Qty/Stock_Count, HPP/Modal/Cost, Harga Jual/Price, format "Rp 12.500" / "1.234,5"),
+        akurasi skema per berkas, pratinjau JSON. PDF/gambar/DOCX/.xls lama disimpan berstatus "Perlu OCR (M4)".
+      - "Proses & Kirim ke Stage 1": nama/tujuan/jadwal/diskon → kampanye memakai **item nyata dari berkas/API**;
+        tanpa kolom stok/HPP → 422 dengan nama kolom yang hilang; berkas non-tabel memakai inventori sampel (ditandai).
+      - Tab Data Stream Log: status koneksi, riwayat upload, waktu, pengunggah.
+- [x] **Kalender Program (T4)** `game/dialogs/Calendar.tsx` (tab KALENDER): kalender bulanan nyata (Senin-pertama),
+      gajian tgl 25 & pemicu H-5, libur nasional **bertanggal tetap** saja, rentang jadwal semua kampanye.
+      Libur bergerak (Idul Fitri, Imlek, Nyepi, dll.) sengaja tidak dikarang — perlu daftar resmi SKB 3 Menteri.
+- [x] **War Room PDCA (T9 + KPI §7)** `game/dialogs/WarRoom.tsx` (tab PDCA): KPI akurasi ekstraksi skema (>95%),
+      kepatuhan finansial (100%), kampanye selesai, rata-rata capaian; bar plan-vs-actual per metrik (views,
+      interaksi, konversi, omzet). Angka PDCA masih demo dan diberi label.
+- [x] **Chat agent (ala Claw3D)** `game/dialogs/Character.tsx` → `POST /bridge/agents/{id}/chat` → Hermes
+      `/v1/runs` dengan `session_id` per agent dan konteks kampanye live; teks juga muncul di gelembung agent.
+      Dipakai `/v1/runs`, bukan `/api/sessions/*/chat/stream`, supaya satu klien Hermes saja.
+- [x] Tes bridge: 18 unittest (+9: sinonim header, format angka, XLSX, API endpoint dengan transport tiruan &
+      masking token, CSV → commit → item nyata, kolom hilang → 422, PDF → needs_ocr, chat 503/404, TTD tersimpan).
+- [x] E2E di browser (bridge + Hermes): drop CSV ke lantai → parsing 100% → Kirim ke Stage 1 → margin 31,6% dari
+      item CSV → TTD digambar → DONE; Pipeline, Kalender, War Room, chat Strategi (jawaban berbasis data, ±20 dtk).
+      Mode mock juga dicek (upload & catatan mock).
+- Bug yang ditemukan & diperbaiki saat uji: upload ganda (efek StrictMode), Esc tidak menutup dialog saat fokus
+  di input.
+- Belum: polling terjadwal endpoint API, OCR/vision PDF & gambar, angka PDCA nyata → M4/M5.
 
-### M4 — Ingest & trigger nyata (≈ PHASES Phase 2–3, 2–3 minggu)
-- [ ] `parse_file`: tabular (pandas/openpyxl) dengan deteksi header sinonim ("Stok/Inventory/Qty/Stock_Count");
-      PDF/gambar via model vision Hermes; ukur akurasi skema (target >95%) dengan set file uji.
-- [ ] `ingest_api`: endpoint dari DB bridge (bukan enum hard-coded), polling scheduler.
-- [ ] Trigger: waktu → Hermes `/api/jobs` (cron Asia/Jakarta); inventaris → evaluasi ambang setelah tiap ingest;
-      data-inflow → setelah commit upload.
-- [ ] `scraper` nyata (GoFood/IG/kompetitor) dengan rate-limit & cache; cek IAT (mock) sebelum jadwal publish.
-- **DoD:** Upload Excel stok nyata → kampanye otomatis lahir lewat trigger data-inflow dan sampai T6.
+### M4 — Ingest & trigger nyata (≈ PHASES Phase 2–3) — ✅ selesai 22 Nov 2026
+- [x] **Parsing**: CSV + XLSX (stdlib, M3) dengan pemetaan header sinonim. **PDF / gambar / DOCX → OCR lewat Hermes**:
+      bridge menyimpan berkas asli di `bridge/data/uploads/` lalu meminta Hermes membacanya (`vision_analyze` untuk
+      gambar, tool file untuk dokumen) dan membalas JSON tabel → dinormalisasi seperti CSV. Berjalan di latar
+      belakang (status "OCR berjalan…"), tombol "Ekstrak dengan Hermes" untuk ulang. Agent Data terlihat berpikir.
+- [x] **Akurasi skema**: set fixture 10 variasi header (ID/EN, "Kode Barang", "Qty", "Harga Pokok", "HPP/UNIT", …)
+      di `bridge/tests/test_triggers.py` → akurasi pemetaan >95% (lolos 100%).
+- [x] **Polling API** dari DB bridge: endpoint "per jam"/"harian" ditarik ulang otomatis oleh scheduler bridge;
+      "realtime" mendapat **webhook** `POST /bridge/webhooks/{id}` dengan header `X-Webhook-Secret` (dibandingkan
+      constant-time).
+- [x] **Trigger engine** `bridge/triggers.py` (aturan bisa diubah di **Konsol Pemicu**, tab PEMICU):
+      - data-inflow: berkas tabel / hasil OCR berisi kolom stok+HPP langsung dikirim ke Tahap 1;
+      - inventory: setiap ingest API, SKU idle ≥ N hari **dan** stok ≥ M unit → kampanye clearance khusus SKU itu
+        (maks 1×/sumber/hari), plus tombol "Picu sekarang";
+      - waktu: tanggal & jam WIB (default tgl 20 09:00 = H-5 gajian), maks 1×/bulan, plus "Picu sekarang".
+      Jam dipegang **bridge**, bukan Hermes `/api/jobs`: cron Hermes akan menjalankan prompt agent di Hermes,
+      padahal yang perlu terjadi adalah run pipeline bridge. Zona waktu WIB tetap (UTC+7) agar tidak butuh tzdata.
+      Riwayat pemicu tersimpan & tampil di konsol.
+- [x] **Cek Ombak (Tahap 2)** `bridge/intel.py`: scan web lewat Hermes `web_search` (bukan scraping GoFood/IG yang
+      melanggar ToS & butuh login), cache 24 jam dipakai Tahap 2, rate-limit 10 menit. Dialog Menara Pengamat
+      menampilkan ringkasan, temuan, tanggal terbit, dan tautan sumber.
+- [x] **Cek IAT (PRD §6.3)** di Tahap 8: jadwal yang bentrok di kanal yang sama dengan kampanye lain digeser ke
+      sehari setelahnya, dicatat di kampanye. Sistem IAT eksternal belum tersambung (cek internal saja).
+- [x] Tes: 28 unittest (+10: data-inflow otomatis & bisa dimatikan, validasi aturan, inventory 1×/hari + manual,
+      webhook secret, gambar tersimpan untuk OCR, intel butuh Hermes, pemicu waktu 1×/bulan, geser IAT, akurasi header).
+- [x] **DoD terpenuhi (22 Nov, live):** upload XLSX stok → kampanye otomatis lewat data-inflow → sampai Tahap 6.
+      Juga: gambar tabel stok → OCR Hermes (≈40 dtk, 3 baris, skema 100%, angka "6.500" terbaca benar) → kampanye
+      otomatis → Tahap 6 dengan margin 25,6% dari item hasil OCR. Scan web Hermes ≈63 dtk, 5 temuan bersumber.
+- Catatan jujur: scan web pertama mengembalikan berita **akhir 2024** meski diminta 30 hari terakhir. Prompt
+  diperketat (wajib tanggal terbit, buang >60 hari, tanggal hari ini disertakan) — **belum diuji ulang**.
+  Konten PDF teks belum diuji live (venv Hermes tidak punya pypdf/pymupdf; tergantung tool Hermes yang tersedia).
 
-### M5 — Hardening (≈ Phase 4, 1–2 minggu)
-- [ ] Auth: login sederhana (Bos vs staf), `STUDIO_ACCESS_TOKEN`-style cookie untuk bridge; hanya role Bos boleh
-      decision.
-- [ ] Publish nyata (Meta/TikTok/WA Business) di belakang feature flag.
-- [ ] Docker Compose: `hermes` + `bridge` + `frontend` (nginx); Postgres/Redis hanya bila SQLite tak cukup.
-- [ ] Observability: log event ke tabel `events`, panel "Logs" di office, alert bila run Hermes gagal.
-- [ ] Tes: Vitest (reducer `applyEvent`, validasi margin), pytest (state machine bridge), Playwright 1 skenario
-      end-to-end (demo 3 jalur di mode mock).
+### M5 — Hardening (≈ Phase 4) — ✅ selesai 22 Nov 2026 (Docker belum diuji build)
+- [x] **Login & peran** `bridge/auth.py`: dua kode akses di `bridge/.env` (`BOS_ACCESS_CODE`, `STAFF_ACCESS_CODE`).
+      Cookie sesi acak HttpOnly + SameSite=Strict (12 jam, `COOKIE_SECURE=1` di balik HTTPS), rate-limit 5 gagal/menit.
+      Semua `/bridge/*` butuh login kecuali `health`, `auth/*`, dan `webhooks/*` (punya secret sendiri); WebSocket
+      ditolak dengan kode 4401 tanpa sesi. **Hanya Bos**: keputusan Approval Gate, ubah aturan pemicu, kelola
+      endpoint API (kredensial), hapus sumber. Penandatangan = nama akun yang login (nama dari klien diabaikan).
+      Tanpa kode → login mati (mode dev, chip "Bos · dev", peringatan di log).
+      Frontend: layar login, chip pengguna + logout, staf melihat kartu approval tanpa tombol/kanvas TTD,
+      tombol Bos-only nonaktif.
+- [x] **Publikasi di balik flag** `bridge/publish.py`: `PUBLISH_MODE=mock` (default, tidak ada yang keluar) /
+      `live`. Adapter nyata baru **Facebook Page feed** (Graph API, `META_PAGE_ID` + `META_PAGE_TOKEN`) —
+      **belum pernah diuji ke Page sungguhan**. Instagram/TikTok/WhatsApp tercatat "skipped" sampai adapternya ada.
+      Hasil per kanal disimpan di kampanye; galat publish → `run.error`.
+- [x] **Docker** `docker-compose.yml` + `bridge/Dockerfile` + `frontend/Dockerfile` (nginx, proxy `/bridge` + WS,
+      body 8 MB, timeout 300 dtk). Hermes tetap di host. `docker compose config` valid, tetapi **build/run belum
+      diuji** karena Docker Desktop tidak berjalan. Catatan: gateway Hermes mendengarkan di 127.0.0.1:8080 sehingga
+      tidak terjangkau dari container — ikat ke 0.0.0.0 (sudah ber-API-key) atau jalankan bridge langsung di host.
+      Postgres/Redis tidak ditambahkan: SQLite cukup untuk satu kantor.
+- [x] **Observability**: `GET /bridge/health` (ringkas tanpa login; detail setelah login: uptime, Hermes, scheduler,
+      mode publish, jumlah kampanye per status, 10 galat terakhir). Top bar: "⚠ HERMES OFF" & "✕ n galat"
+      (polling 30 dtk). `run.error` juga memunculkan quest peringatan. Penolakan bisnis (diskon > 30%) dicatat
+      sebagai peringatan, bukan galat.
+- [x] **Tes**: bridge 34 unittest (+6: login wajib, rate-limit, staf tidak bisa memutuskan, penandatangan dari sesi,
+      logout, WS 4401, publisher mock/live/skipped). Frontend **Vitest** 5 tes (reducer snapshot/upsert/sumber,
+      gelembung bicara, riwayat pemicu, keterjangkauan layout). CI GitHub Actions `.github/workflows/ci.yml`
+      (belum pernah jalan — repo belum punya remote).
+- [x] `@react-three/postprocessing` (tidak dipakai, butuh R3F 9) dihapus karena memblokir `npm install`.
+- [x] Diuji live: layar login → masuk sebagai staf → kartu approval tanpa tombol → logout kembali ke login.
+- [ ] Ditunda: Playwright e2e (unduh browser ±100 MB), adapter IG/TikTok/WA, enkripsi token API di SQLite.
 
 ---
 

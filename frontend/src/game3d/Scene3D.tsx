@@ -1,13 +1,15 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { MapControls, Grid } from '@react-three/drei'
+import { MapControls, Grid, PerformanceMonitor } from '@react-three/drei'
 import type { MapControls as MapControlsImpl } from 'three-stdlib'
 import { MAP_W, MAP_H, isWalkable } from '@/game/map'
 import { useOffice, AGENT_SEEDS } from '@/game/store'
 import { aStar } from '@/game/pathfinding'
 import { Rooms3D } from './Rooms3D'
 import { Agents3D } from './Agents3D'
+import { TrayStack, Captions, FxLayer, Decor3D } from './Cues3D'
+import { Bloom } from './Bloom'
 import { gridToWorld, worldToGrid } from './world'
 import { mat, C } from './materials'
 
@@ -17,17 +19,21 @@ const CAM_OFFSET = new THREE.Vector3(30, 30, 30) // classic isometric diagonal
 /** Fit the whole office into the viewport whenever the canvas is resized. */
 function FitZoom() {
   const { size, camera } = useThree()
+  const reset = useOffice(s => s.cameraReset)
   useEffect(() => {
     const cam = camera as THREE.OrthographicCamera
     // Iso footprint of a W x H map: width ~ (W+H)/√2, height ~ (W+H)/√2 * sin(35°)+walls
     const span = (MAP_W + MAP_H) / Math.SQRT2
     cam.zoom = Math.min(size.width / (span * 1.04), size.height / (span * 0.62))
     cam.updateProjectionMatrix()
-  }, [size.width, size.height, camera])
+  }, [size.width, size.height, camera, reset])
   return null
 }
 
-/** Glide the camera target to `cameraFocus` (teleports, roster clicks). */
+/**
+ * Camera director: glide to `cameraFocus` (teleports, roster clicks), follow
+ * the Bos when `followBoss` is on, snap back to the default view on reset.
+ */
 function CameraRig() {
   const controls = useThree(s => s.controls) as MapControlsImpl | null
   const camera = useThree(s => s.camera)
@@ -37,15 +43,32 @@ function CameraRig() {
     if (s.cameraFocus && s.cameraFocus !== prev.cameraFocus) {
       goal.current = new THREE.Vector3(...gridToWorld(s.cameraFocus.x, s.cameraFocus.y))
     }
-  }), [])
+    if (s.cameraReset !== prev.cameraReset && controls) {
+      goal.current = null
+      controls.target.set(0, 0, 0)
+      camera.position.copy(CAM_OFFSET)
+      controls.update()
+    }
+  }), [controls, camera])
+
+  // Grabbing the camera by hand turns follow mode off.
+  useEffect(() => {
+    if (!controls) return
+    const stop = () => { if (useOffice.getState().followBoss) useOffice.setState({ followBoss: false }) }
+    controls.addEventListener('start', stop)
+    return () => controls.removeEventListener('start', stop)
+  }, [controls])
 
   useFrame((_, dt) => {
-    if (!goal.current || !controls) return
+    if (!controls) return
+    const s = useOffice.getState()
+    if (s.followBoss) goal.current = new THREE.Vector3(...gridToWorld(s.boss.x, s.boss.y))
+    if (!goal.current) return
     const step = goal.current.clone().sub(controls.target).multiplyScalar(1 - Math.exp(-dt * 6))
     controls.target.add(step)
     camera.position.add(step)
     controls.update()
-    if (goal.current.distanceTo(controls.target) < 0.02) goal.current = null
+    if (!s.followBoss && goal.current.distanceTo(controls.target) < 0.02) goal.current = null
   })
   return null
 }
@@ -86,8 +109,10 @@ function Lights() {
 }
 
 export function Scene3D() {
+  const bloom = useOffice(s => s.bloom)
+  const [dpr, setDpr] = useState(1.5)
   return (
-    <Canvas orthographic shadows="percentage" dpr={[1, 2]}
+    <Canvas orthographic shadows="percentage" dpr={dpr}
       camera={{ position: CAM_OFFSET.toArray(), zoom: 18, near: 0.1, far: 500 }}
       gl={{ antialias: true }}
       onPointerMissed={() => { document.body.style.cursor = '' }}
@@ -95,8 +120,21 @@ export function Scene3D() {
       <FitZoom />
       <Lights />
       <Floor />
+      <PerformanceMonitor bounds={() => [45, 60]} flipflops={3}
+        onDecline={() => {
+          setDpr(1)
+          if (useOffice.getState().bloom) {
+            useOffice.setState({ bloom: false })
+            useOffice.getState().addTerminal('FPS turun — efek glow dimatikan otomatis', 'warn')
+          }
+        }} />
       <Rooms3D agentColor={AGENT_COLOR} />
+      <Decor3D />
+      <TrayStack />
+      <Captions />
+      <FxLayer />
       <Agents3D />
+      {bloom && <Bloom />}
       <MapControls makeDefault enableDamping dampingFactor={0.12} screenSpacePanning={false}
         minZoom={8} maxZoom={90} minPolarAngle={0.35} maxPolarAngle={1.15} />
       <CameraRig />

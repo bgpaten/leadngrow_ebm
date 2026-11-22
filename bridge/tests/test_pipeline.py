@@ -19,7 +19,7 @@ from bridge.pipeline import PAUSED, DecisionError, Pipeline
 
 
 def settings(tmp: str) -> Settings:
-    return Settings(hermes_enabled=False, db_path=Path(tmp) / "t.db", stage_delay=0)
+    return Settings(hermes_enabled=False, db_path=Path(tmp) / "t.db", stage_delay=0, scheduler_enabled=False)
 
 
 class Recorder:

@@ -1,0 +1,41 @@
+# Lead n Grow HQ: office frontend (nginx) + leadngrow-bridge.
+# Hermes keeps running on the host (it is a desktop install with its own profile and tools).
+#
+#   cp bridge/.env.example bridge/.env     # fill API_SERVER_KEY, BOS_ACCESS_CODE, STAFF_ACCESS_CODE
+#   docker compose up --build              # open http://localhost:3000
+#
+# Hermes must be reachable from the container at HERMES_URL. The gateway currently listens on
+# 127.0.0.1:8080, which containers cannot reach — bind api_server to 0.0.0.0 (it already has an
+# API key) or run the bridge directly on the host instead of in Docker.
+services:
+  bridge:
+    build:
+      context: .
+      dockerfile: bridge/Dockerfile
+    env_file:
+      - path: bridge/.env
+        required: false   # without it the bridge runs with login OFF
+    environment:
+      HERMES_URL: ${HERMES_URL:-http://host.docker.internal:8080}
+      BRIDGE_DB: /app/bridge/data/leadngrow.db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - bridge-data:/app/bridge/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/bridge/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - bridge
+    restart: unless-stopped
+
+volumes:
+  bridge-data:

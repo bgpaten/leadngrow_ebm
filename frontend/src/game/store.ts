@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type {
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
-  OfficeEvent, LinkStatus,
+  OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth,
 } from './types'
 import { ROOMS, getRoom } from './map'
 
@@ -57,6 +57,23 @@ export interface OfficeState {
   clockMinutes: number
   /** Connection to leadngrow-bridge ('mock' = local simulation only). */
   link: LinkStatus
+  session: Session
+  health: BridgeHealth | null
+  /** Data Center sources (API endpoints + uploads), mirrored from the bridge. */
+  sources: SourceRecord[]
+  triggerRules: TriggerRules | null
+  triggerHistory: TriggerLogEntry[]
+  intel: IntelScan | null
+  chats: Record<string, ChatLine[]>
+  pipelineOpen: boolean
+  /** File dropped onto the 3D scene, picked up by the Data Center upload tab. */
+  pendingUpload: File | null
+  fx: Fx[]
+  /** Camera follows the Bos avatar when true. */
+  followBoss: boolean
+  /** Bumped to snap the camera back to the default isometric view. */
+  cameraReset: number
+  bloom: boolean
   dayNight: boolean
 
   setDialog: (d: DialogState) => void
@@ -66,6 +83,8 @@ export interface OfficeState {
   toggleSound: () => void
   toggleDayNight: () => void
   focusOn: (p: Point) => void
+  addFx: (fx: Omit<Fx, 'id'>) => void
+  addChat: (agentId: string, line: ChatLine) => void
   teleportBoss: (roomId: number) => void
   moveBoss: (p: Point) => void
   setBossPath: (p: Point[]) => void
@@ -115,6 +134,19 @@ export const useOffice = create<OfficeState>((set, get) => ({
   cameraFocus: null,
   clockMinutes: 8 * 60 + 30,
   link: 'mock',
+  session: { checked: false, authEnabled: false, user: null },
+  health: null,
+  sources: [],
+  triggerRules: null,
+  triggerHistory: [],
+  intel: null,
+  chats: {},
+  pipelineOpen: false,
+  pendingUpload: null,
+  fx: [],
+  followBoss: false,
+  cameraReset: 0,
+  bloom: true,
   dayNight: true,
 
   setDialog: d => set({ dialog: d }),
@@ -123,6 +155,12 @@ export const useOffice = create<OfficeState>((set, get) => ({
   toggleSplit: () => set(s => ({ splitScreen: !s.splitScreen })),
   toggleSound: () => set(s => ({ soundOn: !s.soundOn })),
   toggleDayNight: () => set(s => ({ dayNight: !s.dayNight })),
+  addChat: (agentId, line) => set(s => ({ chats: { ...s.chats, [agentId]: [...(s.chats[agentId] ?? []), line].slice(-40) } })),
+  addFx: fx => {
+    const id = `fx${Date.now()}${Math.random()}`
+    set(s => ({ fx: [...s.fx, { ...fx, id }].slice(-6) }))
+    setTimeout(() => set(s => ({ fx: s.fx.filter(f => f.id !== id) })), 2600)
+  },
   focusOn: p => set(s => ({ cameraFocus: { x: p.x, y: p.y, seq: (s.cameraFocus?.seq ?? 0) + 1 } })),
   teleportBoss: roomId => {
     const room = getRoom(roomId)
@@ -159,6 +197,10 @@ export const useOffice = create<OfficeState>((set, get) => ({
         const firstLoad = s.campaigns.length === 0 && !s.terminal.some(t => t.text.startsWith('bridge snapshot'))
         set(st => ({
           campaigns: e.campaigns,
+          sources: e.sources ?? st.sources,
+          triggerRules: e.triggers?.rules ?? st.triggerRules,
+          triggerHistory: e.triggers?.history ?? st.triggerHistory,
+          intel: e.intel ?? st.intel,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
             return live ? { ...a, state: live.state, currentCampaignId: live.campaignId, tool: live.tool } : a
@@ -197,7 +239,9 @@ export const useOffice = create<OfficeState>((set, get) => ({
       }
       case 'agent.message': {
         const prev = s.agents.find(a => a.id === e.agentId)
-        const speech = ((prev?.speech ?? '') + e.text).slice(-160)
+        // Hermes often streams JSON for the strategy stage: show it as plain words.
+        const raw = (prev?.speech ?? '') + e.text
+        const speech = raw.replace(/"[A-Za-z_]+"\s*:/g, ' ').replace(/[{}[\]"`]/g, '').replace(/\s+/g, ' ').trim().slice(-160)
         s.patchAgent(e.agentId, { speech, state: 'thinking' })
         break
       }
@@ -207,9 +251,34 @@ export const useOffice = create<OfficeState>((set, get) => ({
         break
       case 'run.error':
         s.addTerminal(`run.error ${e.campaignId ?? ''} ${e.message}`, 'warn')
+        s.addQuest({ text: `⚠ Galat ${e.campaignId ?? ''}: ${e.message.slice(0, 120)}`, kind: 'warn' })
         break
       case 'log':
         s.addTerminal(e.text, e.tone)
+        break
+      case 'source.upsert':
+        set(st => {
+          const i = st.sources.findIndex(x => x.id === e.source.id)
+          const sources = [...st.sources]
+          if (i >= 0) sources[i] = e.source; else sources.push(e.source)
+          return { sources }
+        })
+        break
+      case 'source.deleted':
+        set(st => ({ sources: st.sources.filter(x => x.id !== e.sourceId) }))
+        break
+      case 'data.ingested':
+        s.addQuest({ text: `Data masuk dari ${e.source}`, kind: 'success', roomId: 1 })
+        break
+      case 'trigger.fired':
+        s.addQuest({ text: `Pemicu aktif: ${e.trigger}`, kind: 'warn', roomId: 1 })
+        if (e.kind) set(st => ({ triggerHistory: [{ kind: e.kind!, label: e.trigger, campaignId: e.campaignId, detail: e.detail, at: Date.now() / 1000 }, ...st.triggerHistory].slice(0, 50) }))
+        break
+      case 'triggers.updated':
+        set({ triggerRules: e.rules })
+        break
+      case 'intel.updated':
+        set({ intel: e.intel })
         break
     }
   },

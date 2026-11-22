@@ -1,0 +1,8 @@
+node_modules
+frontend
+**/__pycache__
+bridge/data
+bridge/.env
+.git
+.claude
+*.pdf

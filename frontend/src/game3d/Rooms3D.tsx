@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { ROOMS, WORKSTATIONS, TILESET, TILE_BY_KIND, type Room, type TileKind } from '@/game/map'
+import { ROOMS, WORKSTATIONS, TILESET, TILE_BY_KIND, ROOM_FOR_STAGE, type Room, type TileKind } from '@/game/map'
 import { useOffice } from '@/game/store'
 import type { DialogState } from '@/game/types'
 import { GEO, mat, C } from './materials'
@@ -12,17 +12,17 @@ import { gridToWorld, edgeX, edgeZ } from './world'
 /* Small mesh helpers                                                  */
 /* ------------------------------------------------------------------ */
 
-type V3 = [number, number, number]
+export type V3 = [number, number, number]
 
 /** Box with its BASE at p[1] (so y=0 sits on the floor). */
-function B({ p, s, m, shadow = true }: { p: V3; s: V3; m: THREE.Material; shadow?: boolean }) {
+export function B({ p, s, m, shadow = true }: { p: V3; s: V3; m: THREE.Material; shadow?: boolean }) {
   return (
     <mesh geometry={GEO.box} material={m} position={[p[0], p[1] + s[1] / 2, p[2]]} scale={s}
       castShadow={shadow} receiveShadow />
   )
 }
 
-function Cyl({ p, r, h, m }: { p: V3; r: number; h: number; m: THREE.Material }) {
+export function Cyl({ p, r, h, m }: { p: V3; r: number; h: number; m: THREE.Material }) {
   return <mesh geometry={GEO.cyl} material={m} position={[p[0], p[1] + h / 2, p[2]]} scale={[r * 2, h, r * 2]} castShadow />
 }
 
@@ -99,13 +99,14 @@ function DoorFrame({ r, trim }: { r: Room; trim: THREE.Material }) {
   )
 }
 
-function RoomShell({ r, alert }: { r: Room; alert: boolean }) {
+function RoomShell({ r, alert, active }: { r: Room; alert: boolean; active: boolean }) {
   // Per-room trim material so the boss room can pulse on its own.
   const trim = useMemo(() => new THREE.MeshStandardMaterial({
     color: r.color, emissive: new THREE.Color(r.color), emissiveIntensity: 1.4,
   }), [r.color])
   useFrame(({ clock }) => {
-    trim.emissiveIntensity = alert ? 1.2 + Math.sin(clock.elapsedTime * 6) * 1.1 : 1.4
+    trim.emissiveIntensity = alert ? 1.2 + Math.sin(clock.elapsedTime * 6) * 1.1
+      : active ? 2.2 + Math.sin(clock.elapsedTime * 3) * 0.4 : 1.1
     trim.color.set(alert ? '#ff4d4d' : r.color)
     trim.emissive.set(alert ? '#ff4d4d' : r.color)
   })
@@ -117,7 +118,7 @@ function RoomShell({ r, alert }: { r: Room; alert: boolean }) {
   return (
     <group>
       {/* Floor tinted with the room colour */}
-      <mesh geometry={GEO.box} material={mat(r.color, { opacity: 0.16, rough: 0.9 })}
+      <mesh geometry={GEO.box} material={mat(r.color, { opacity: active ? 0.3 : 0.14, rough: 0.9, glow: active ? 0.25 : 0 })}
         position={[cx, 0.011, cz]} scale={[x1 - x0, 0.02, z1 - z0]} receiveShadow />
       {(['back', 'left', 'front', 'right'] as Side[]).map(s => <WallRun key={s} r={r} side={s} trim={trim} />)}
       <DoorFrame r={r} trim={trim} />
@@ -300,11 +301,15 @@ function Workstation({ x, y, color }: { x: number; y: number; color: string }) {
 
 export function Rooms3D({ agentColor }: { agentColor: Record<string, string> }) {
   const pending = useOffice(s => s.campaigns.some(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION'))
+  // A room glows while one of its agents is working/thinking.
+  const activeRooms = useOffice(s => s.agents
+    .filter(a => a.state === 'working' || a.state === 'thinking')
+    .map(a => ROOM_FOR_STAGE[a.stage]).join(','))
   return (
     <group>
       {ROOMS.map(r => (
         <group key={r.id}>
-          <RoomShell r={r} alert={r.key === 'boss' && pending} />
+          <RoomShell r={r} alert={r.key === 'boss' && pending} active={activeRooms.split(',').includes(String(r.id))} />
           {r.interactables.map(it => <Interactable key={`${it.x},${it.y}`} it={it} room={r} />)}
         </group>
       ))}

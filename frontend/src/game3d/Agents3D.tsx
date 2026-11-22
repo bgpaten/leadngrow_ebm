@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import { useOffice, AGENT_SEEDS } from '@/game/store'
+import { WORKSPOTS } from '@/game/map'
 import type { AgentState, Point } from '@/game/types'
 import { GEO, mat, C } from './materials'
 import { gridToWorld } from './world'
@@ -24,6 +25,7 @@ interface FigureProps {
   carrying: boolean
   isBoss?: boolean
   label: string
+  walking?: boolean
   tool?: string | null
   speech?: string
   onClick?: () => void
@@ -34,7 +36,7 @@ interface FigureProps {
  * at a time; we damp the world position toward the target tile every frame
  * and derive walk animation + heading from the actual motion.
  */
-function Figure({ color, target, state, faceDesk, carrying, isBoss, label, tool, speech, onClick }: FigureProps) {
+function Figure({ color, target, state, faceDesk, carrying, isBoss, label, walking, tool, speech, onClick }: FigureProps) {
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const armL = useRef<THREE.Group>(null)
@@ -82,7 +84,7 @@ function Figure({ color, target, state, faceDesk, carrying, isBoss, label, tool,
   const accent = isBoss ? mat('#d9a441', { glow: 0.8, metal: 0.7 }) : mat(color, { glow: 0.6 })
   const skin = mat(C.skin)
   const dark = mat('#1b2130')
-  const tagState = isBoss ? 'boss' : state
+  const tagState = isBoss ? 'boss' : walking ? 'walking' : state
 
   const click = onClick && ((e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if (e.delta <= 6) onClick() })
 
@@ -122,7 +124,7 @@ function Figure({ color, target, state, faceDesk, carrying, isBoss, label, tool,
         <div className="agent-tag-wrap">
           {speech && <div className="agent-speech">{speech}</div>}
           <div className="agent-tag" style={{ ['--st' as string]: STATE_COLOR[tagState] }}>
-            <i />{label}<small>{tool && state !== 'idle' ? tool : STATE_LABEL[tagState]}</small>
+            <i />{label}<small>{tool && state !== 'idle' && !walking ? tool : STATE_LABEL[tagState]}</small>
           </div>
         </div>
       </Html>
@@ -135,11 +137,11 @@ function AgentFigure({ id }: { id: string }) {
   const setDialog = useOffice(s => s.setDialog)
   const seed = AGENT_SEEDS.find(s => s.id === id)
   if (!agent || !seed) return null
-  const atHome = agent.pos.x === seed.home.x && agent.pos.y === seed.home.y
+  const at = (p?: { x: number; y: number }) => !!p && agent.pos.x === p.x && agent.pos.y === p.y
   return (
     <Figure color={seed.color} target={agent.pos} state={agent.state}
-      faceDesk={atHome && agent.state !== 'walking'} carrying={Boolean(agent.currentCampaignId)}
-      label={agent.name} tool={agent.tool} speech={agent.speech} onClick={() => setDialog({ kind: 'character', agentId: id })} />
+      faceDesk={!agent.walking && (at(seed.home) || at(WORKSPOTS[id]))} carrying={Boolean(agent.carrying)}
+      label={agent.name} walking={agent.walking} tool={agent.tool} speech={agent.speech} onClick={() => setDialog({ kind: 'character', agentId: id })} />
   )
 }
 
