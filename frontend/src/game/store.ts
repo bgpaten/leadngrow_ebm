@@ -1,0 +1,178 @@
+import { create } from 'zustand'
+import type {
+  Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
+  QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
+} from './types'
+import { ROOMS, getRoom } from './map'
+
+interface AgentSeed {
+  id: string; name: string; role: string; stage: number; home: Point; glyph: string; color: string
+}
+
+// 8 agents (the 9th character is the boss avatar, handled separately).
+export const AGENT_SEEDS: AgentSeed[] = [
+  { id: 'data', name: 'Data', role: 'Data Collector', stage: 1, home: { x: 5, y: 6 }, glyph: '📄', color: '#5aa9e6' },
+  { id: 'scout', name: 'Scout', role: 'Market Scout', stage: 2, home: { x: 14, y: 6 }, glyph: '🔭', color: '#3aa7a0' },
+  { id: 'strategi', name: 'Strategi', role: 'Strategist', stage: 3, home: { x: 22, y: 6 }, glyph: '📋', color: '#8b6bd6' },
+  { id: 'kalender', name: 'Kalender', role: 'Planner', stage: 4, home: { x: 25, y: 6 }, glyph: '📅', color: '#c96f4a' },
+  { id: 'kalkulus', name: 'Kalkulus', role: 'Finance Analyst', stage: 5, home: { x: 34, y: 6 }, glyph: '🧮', color: '#d9a441' },
+  { id: 'desainer', name: 'Desainer', role: 'Designer', stage: 7, home: { x: 6, y: 18 }, glyph: '🎨', color: '#c56ba8' },
+  { id: 'poster', name: 'Poster', role: 'Publisher', stage: 8, home: { x: 20, y: 21 }, glyph: '📣', color: '#4ac2c2' },
+  { id: 'pemantau', name: 'Pemantau', role: 'PDCA Monitor', stage: 9, home: { x: 33, y: 18 }, glyph: '📡', color: '#4ac26a' },
+]
+
+function makeAgents(): Agent[] {
+  return AGENT_SEEDS.map(s => ({
+    id: s.id, name: s.name, role: s.role, stage: s.stage,
+    state: 'idle', currentCampaignId: null, log: [],
+    pos: { ...s.home }, path: [], facing: 'down',
+  }))
+}
+
+const now = () => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+export interface OfficeState {
+  agents: Agent[]
+  campaigns: Campaign[]
+  dataSources: DataSource[]
+  endpoints: ApiEndpoint[]
+  parseResults: Record<string, ParseResult>
+  scrapeFindings: ScrapeFinding[]
+  pdcaResults: PdcaResult[]
+  triggers: Trigger[]
+  quests: QuestLogItem[]
+  terminal: TerminalLog[]
+  dialog: DialogState
+  boss: Point
+  bossPath: Point[]
+  speed: 1 | 2 | 4
+  playing: boolean
+  simRunning: boolean
+  splitScreen: boolean
+  soundOn: boolean
+  reducedMotion: boolean
+  /** Tile the 3D camera should glide to (bumped `seq` re-triggers the same tile). */
+  cameraFocus: { x: number; y: number; seq: number } | null
+  clockMinutes: number
+  dayNight: boolean
+
+  setDialog: (d: DialogState) => void
+  setSpeed: (s: 1 | 2 | 4) => void
+  togglePlay: () => void
+  toggleSplit: () => void
+  toggleSound: () => void
+  toggleDayNight: () => void
+  focusOn: (p: Point) => void
+  teleportBoss: (roomId: number) => void
+  moveBoss: (p: Point) => void
+  setBossPath: (p: Point[]) => void
+  addQuest: (q: Omit<QuestLogItem, 'id' | 'time'>) => void
+  addTerminal: (text: string, tone?: TerminalLog['tone']) => void
+  applyEvent: (e: WsEvent) => void
+  patchAgent: (id: string, patch: Partial<Agent>) => void
+  patchCampaign: (id: string, patch: Partial<Campaign>) => void
+  addEndpoint: (e: ApiEndpoint) => void
+  patchEndpoint: (id: string, patch: Partial<ApiEndpoint>) => void
+  removeEndpoint: (id: string) => void
+  addDataSource: (d: DataSource) => void
+  setParseResult: (id: string, r: ParseResult) => void
+  setScrapeFindings: (f: ScrapeFinding[]) => void
+  addPdcaResult: (r: PdcaResult) => void
+  addTrigger: (t: Trigger) => void
+  createCampaign: (d: CampaignDraft) => Campaign
+  reset: () => void
+}
+
+export const useOffice = create<OfficeState>((set, get) => ({
+  agents: makeAgents(),
+  campaigns: [],
+  dataSources: [
+    { id: 'ds-wms', type: 'api', name: 'WMS Inventory', status: 'connected', lastSync: now(), uploadedBy: 'system' },
+    { id: 'ds-sales', type: 'api', name: 'POS Sales', status: 'connected', lastSync: now(), uploadedBy: 'system' },
+  ],
+  endpoints: [],
+  parseResults: {},
+  scrapeFindings: [],
+  pdcaResults: [],
+  triggers: [],
+  quests: [
+    { id: 'q0', text: 'Selamat datang di kantor. Klik agent atau objek untuk berinteraksi.', time: now(), kind: 'info' },
+  ],
+  terminal: [{ id: 't0', time: now(), text: 'Hermes mock client ready • 8 tools • WebSocket events active', tone: 'ok' }],
+  dialog: { kind: null },
+  boss: { x: 20, y: 16 },
+  bossPath: [],
+  speed: 1,
+  playing: true,
+  simRunning: false,
+  splitScreen: true,
+  soundOn: false,
+  reducedMotion: typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  cameraFocus: null,
+  clockMinutes: 8 * 60 + 30,
+  dayNight: true,
+
+  setDialog: d => set({ dialog: d }),
+  setSpeed: s => set({ speed: s }),
+  togglePlay: () => set(s => ({ playing: !s.playing })),
+  toggleSplit: () => set(s => ({ splitScreen: !s.splitScreen })),
+  toggleSound: () => set(s => ({ soundOn: !s.soundOn })),
+  toggleDayNight: () => set(s => ({ dayNight: !s.dayNight })),
+  focusOn: p => set(s => ({ cameraFocus: { x: p.x, y: p.y, seq: (s.cameraFocus?.seq ?? 0) + 1 } })),
+  teleportBoss: roomId => {
+    const room = getRoom(roomId)
+    set({ boss: { ...room.stand }, bossPath: [] })
+    get().focusOn(room.stand)
+    get().addQuest({ text: `Teleport → ${room.name}`, kind: 'info', roomId: room.id })
+  },
+  moveBoss: p => set({ boss: p }),
+  setBossPath: p => set({ bossPath: p }),
+  addQuest: q => set(s => ({ quests: [{ ...q, id: `q${Date.now()}${Math.random()}`, time: now() }, ...s.quests].slice(0, 40) })),
+  addTerminal: (text, tone = 'info') => set(s => ({
+    terminal: [...s.terminal, { id: `t${Date.now()}${Math.random()}`, time: now(), text, tone }].slice(-200),
+  })),
+  applyEvent: e => {
+    const s = get()
+    switch (e.type) {
+      case 'agent.moved': s.patchAgent(e.agentId, { pos: e.pos, state: 'walking' }); break
+      case 'agent.stateChanged': s.patchAgent(e.agentId, { state: e.state }); break
+      case 'campaign.stageChanged': s.patchCampaign(e.campaignId, { stage: e.stage }); break
+      case 'campaign.paused': s.patchCampaign(e.campaignId, { status: 'PAUSED_FOR_HUMAN_VALIDATION' }); break
+      case 'data.ingested': s.addTerminal(`data.ingested  ${e.source}`, 'ok'); break
+      case 'trigger.fired': {
+        s.addTerminal(`trigger.fired  ${e.trigger}`, 'warn')
+        s.addQuest({ text: `Pemicu aktif: ${e.trigger}`, kind: 'warn' })
+        break
+      }
+    }
+  },
+  patchAgent: (id, patch) => set(s => ({ agents: s.agents.map(a => a.id === id ? { ...a, ...patch } : a) })),
+  patchCampaign: (id, patch) => set(s => ({ campaigns: s.campaigns.map(c => c.id === id ? { ...c, ...patch } : c) })),
+  addEndpoint: e => set(s => ({ endpoints: [...s.endpoints, e] })),
+  patchEndpoint: (id, patch) => set(s => ({ endpoints: s.endpoints.map(e => e.id === id ? { ...e, ...patch } : e) })),
+  removeEndpoint: id => set(s => ({ endpoints: s.endpoints.filter(e => e.id !== id) })),
+  addDataSource: d => set(s => ({ dataSources: [...s.dataSources, d] })),
+  setParseResult: (id, r) => set(s => ({ parseResults: { ...s.parseResults, [id]: r } })),
+  setScrapeFindings: f => set({ scrapeFindings: f }),
+  addPdcaResult: r => set(s => ({ pdcaResults: [...s.pdcaResults, r] })),
+  addTrigger: t => set(s => ({ triggers: [t, ...s.triggers].slice(0, 50) })),
+  createCampaign: d => {
+    const c: Campaign = {
+      id: `CMP-${Date.now().toString(36).toUpperCase()}`,
+      title: d.title, objective: d.objective, scheduleType: d.scheduleType,
+      stage: 1, status: 'RUNNING', discountPct: d.discountPct,
+      netMarginPct: d.discountPct > 30 ? 12 : 21,
+      dataSources: d.dataSources, assets: [], revisionNotes: [],
+      path: 'pass',
+    }
+    set(s => ({ campaigns: [...s.campaigns, c] }))
+    return c
+  },
+  reset: () => set({
+    agents: makeAgents(), campaigns: [], simRunning: false, dialog: { kind: null },
+    boss: { x: 20, y: 16 }, bossPath: [], quests: [], terminal: [], clockMinutes: 8 * 60 + 30,
+  }),
+}))
+
+export const roomForStage = (stage: number) => getRoom(stage <= 2 ? 1 : stage <= 4 ? 3 : stage === 5 ? 4 : stage === 6 ? 6 : stage === 7 ? 7 : stage === 8 ? 8 : 9)
+export const allRooms = ROOMS
