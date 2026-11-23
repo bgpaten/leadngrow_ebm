@@ -48,6 +48,7 @@ class Sources:
         self.upload_dir = upload_dir or Path("uploads")
         self.triggers: Any = None  # set by app
         self.shelver: Any = None  # set by app (M6a-2)
+        self.design: Any = None      # M6d: re-learn the house style when design references change
         self._jobs: set[asyncio.Task] = set()
 
     def _background(self, coro) -> None:
@@ -146,8 +147,10 @@ class Sources:
         return pub
 
     # ---------------------------------------------------------------- uploads
-    async def upload(self, filename: str, mime: str, content_b64: str, by: str) -> dict[str, Any]:
+    async def upload(self, filename: str, mime: str, content_b64: str, by: str, purpose: str = "data") -> dict[str, Any]:
         filename = (filename or "berkas").strip()[:160]
+        if purpose == "design":
+            return await self._upload_design(filename, mime, content_b64, by)
         res = parse_upload(self.pipeline.skills, filename, mime or "", content_b64)
         src = {"id": f"SRC-{uuid.uuid4().hex[:6].upper()}", "type": "file", "name": filename, "mime": mime,
                "uploadedBy": by, "createdAt": time.time(), "lastSync": time.time(), **res}
@@ -169,6 +172,25 @@ class Sources:
         pub = await self._save(src)
         if res["status"] == "parsed" and res["kind"] == "table" and self.triggers:
             self._background(self.triggers.on_data_changed(src))
+        return pub
+
+    async def _upload_design(self, filename: str, mime: str, content_b64: str, by: str) -> dict[str, Any]:
+        """M6d: a company design (banner, feed, logo) for the Design studio — stored as a reference, no OCR."""
+        ext = Path(filename).suffix.lower()[:8]
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise ValueError("referensi desain harus gambar PNG/JPG/WEBP")
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+        sid = f"SRC-{uuid.uuid4().hex[:6].upper()}"
+        path = (self.upload_dir / f"{sid}{ext}").resolve()
+        path.write_bytes(base64.b64decode(content_b64))
+        role = "logo" if "logo" in filename.lower() else "contoh"
+        src = {"id": sid, "type": "file", "name": filename, "mime": mime, "uploadedBy": by, "createdAt": time.time(),
+               "lastSync": time.time(), "kind": "design", "status": "design_ref", "designRole": role, "path": str(path),
+               "bytes": path.stat().st_size, "note": f"Referensi desain ({role})"}
+        pub = await self._save(src)
+        await self.emit({"type": "log", "tone": "ok", "text": f"desain  referensi {filename} disimpan ({role})"})
+        if self.design:
+            self._background(self.design.refs_changed())
         return pub
 
     async def _extract_then_trigger(self, sid: str) -> None:
@@ -263,6 +285,8 @@ class Sources:
                 Path(src["path"]).unlink(missing_ok=True)
         await asyncio.to_thread(purge)
         await self.emit({"type": "source.deleted", "sourceId": sid})
+        if src.get("designRole") and self.design:
+            await self.design.refs_changed()
         if self.triggers:
             await self.triggers.on_data_changed(None)
 

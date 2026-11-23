@@ -24,6 +24,7 @@ import logging
 import re
 import sqlite3
 import statistics
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -32,7 +33,7 @@ from typing import Any, Awaitable, Callable
 
 from .db import Store
 from .hermes import Hermes, HermesError, extract_json
-from .readiness import MONTHS_ID, fmt_date, okey
+from .readiness import MONTHS_ID, base_key, fmt_date, is_addon, okey, short
 
 log = logging.getLogger("bridge.research")
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
@@ -49,8 +50,6 @@ LEAD_DAYS = 7                 # Finance + Desain + Bos need a week before the fi
 SCOUT_TTL = 7 * 24 * 3600     # archive findings younger than this are reused
 SCOUT_MAX = 7
 SCOUT_CHUNK = 3               # products per Hermes run
-ADDON_MAX_PRICE = 2000        # avg price/qty below this = add-on / packaging, not a promo SKU
-ADDON_RE = re.compile(r"add.?on|tambahan|kemasan|packaging|plastik|kantong|topping", re.I)
 ONLINE_RE = re.compile(r"food|grab|gojek|go-|shopee|online|delivery", re.I)
 WEEKDAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
 OBJ_LABEL = {"acquisition": "Akuisisi", "bonding": "Bonding", "reactivation": "Reaktivasi"}
@@ -138,18 +137,6 @@ def rp(v: float) -> str:
     return "Rp" + f"{round(v):,}".replace(",", ".")
 
 
-VARIANT_RE = re.compile(r"\(lv\s*\d+\)|\bhot\b|\bpedas\b|\bori(ginal)?\b", re.I)
-
-
-def base_key(name: str) -> str:
-    """'Dada Hot TA (Lv3)' -> 'DADA TA': used only to SUGGEST a price row, never to use it silently."""
-    return okey(VARIANT_RE.sub(" ", short(name)))
-
-
-def short(name: str) -> str:
-    return re.sub(r"\s*\((?:sumbar|kalsel|sumut|manado|jabodetabek)\)\s*", "", name, flags=re.I).strip()
-
-
 class Research:
     def __init__(self, store: Store, hermes: Hermes, emit: Emit, readiness: Any, settings: Any = None,
                  pipeline: Any = None):
@@ -160,6 +147,8 @@ class Research:
         self.s = settings
         self.pipeline = pipeline
         self.today: Callable[[], date] = lambda: datetime.now(timezone(timedelta(hours=7))).date()
+        self.finance: Any = None    # M6c: runs right after a plan is saved
+        self._wlock = threading.Lock()  # Finance, Bos and Design all edit campaigns of the same plan
         self.tasks: dict[str, asyncio.Task] = {}
         self.status: dict[str, dict[str, Any]] = {}
         with store._lock, store._conn:
@@ -246,6 +235,10 @@ class Research:
             await asyncio.to_thread(self._save, plan)
             await self._idle("strategi")
             await self.emit({"type": "plan.updated", "plan": self._decorate(plan)})
+            if self.finance:
+                await self._step(region, "finance menghitung", "kalkulus", "company_method")
+                await self.finance.run_plan(plan["id"])
+                await self._idle("kalkulus")
             n = len(plan["campaigns"])
             first = plan["campaigns"][0]["actionDate"] if n else None
             await self.emit({"type": "log", "tone": "ok", "text": (
@@ -255,7 +248,7 @@ class Research:
         except Exception as exc:  # noqa: BLE001 — a failed run must not kill the bridge
             log.exception("research %s failed", region)
             await self.emit({"type": "log", "tone": "err", "text": f"riset {region} gagal: {exc}"})
-            await self._idle("data", "scout", "strategi")
+            await self._idle("data", "scout", "strategi", "kalkulus")
         finally:
             self.status.pop(region, None)
             await self.emit({"type": "research.status", "region": region, "step": None, "running": False})
@@ -307,7 +300,7 @@ class Research:
             if not sales or sales <= 0 or not qty:
                 continue
             avg = sales / qty
-            addon = avg < ADDON_MAX_PRICE or bool(ADDON_RE.search(f"{cat or ''} {name}"))
+            addon = is_addon(name, cat, avg)
             pr = prices.get(okey(name)) or prices.get(okey(short(name)))
             products.append({
                 "product": name, "category": cat, "qty": round(qty), "sales": round(sales), "avgPrice": round(avg),
@@ -559,6 +552,8 @@ class Research:
             return out
 
         trend = a.get("trend30Pct")
+        all_pats = self.store.get_setting("patterns") or []
+        patterns = [p for p in all_pats if p["region"] == region] or all_pats
         online = sum(c["share"] for c in a.get("channels") or [] if c["online"])
         campaigns = []
         last_skus: set[str] = set()
@@ -576,6 +571,12 @@ class Research:
             else:
                 skus = take("declining", 1, last_skus) or take("slow", 1, last_skus)
                 skus += take("top", 1, last_skus | set(skus))
+            pat = next((p for p in reversed(patterns) if p["momentKind"] == mo["kind"]), None)
+            if pat:                               # M6e: a promo that worked at this moment before is reused
+                obj = pat["objective"]
+                pskus = [s for s in pat["skus"] if s in by][:3]
+                if pskus:
+                    skus = pskus
             if len(skus) < 2:
                 skus += take("top", 2 - len(skus), set(skus))
             if not skus:
@@ -603,6 +604,11 @@ class Research:
                 why.append(", ".join(bits))
             why.append(f"Momen: {mo['label']} ({fmt_date(mo['start'].isoformat())}{', perkiraan' if mo['estimate'] else ''})"
                        f" → tujuan {OBJ_LABEL[obj].lower()}.")
+            if pat:
+                r = pat.get("result") or {}
+                why.append(f"Pola berhasil {pat['moment']} {pat['region']} ({pat['id']}): omset wilayah "
+                           f"{r.get('regionUpliftPct') or 0:+g}%, capaian paket {r.get('achievementPct') or 0:g}% — tujuan & SKU "
+                           "mengikuti pola bila produknya masih terjual.")
             if obj == "reactivation" and focus:
                 why.append(f"Fokus {len(outlet_list)} outlet dengan omset 30 hari turun ≥ 5%.")
             if trend is not None and i == 0 and trend <= -5:
@@ -670,6 +676,24 @@ class Research:
                 c["name"] = str(g["name"]).strip()[:80]
                 c["hook"] = str(g.get("hook") or "").strip()[:160]
                 c["source"] = "hermes"
+
+    def patch(self, plan_id: str, mutate: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any] | None, Any]:
+        """Read the CURRENT plan, apply `mutate`, write it back — atomically, so concurrent writers (Finance,
+        a Bos decision, Design) never overwrite each other's fields with a stale copy."""
+        with self._wlock:
+            plan = self.get(plan_id)
+            if not plan or plan["status"] != "active":
+                return None, None
+            result = mutate(plan)
+            self.write(plan)
+            return self._decorate(plan), result
+
+    def write(self, plan: dict[str, Any]) -> None:
+        """Rewrite a plan in place (Finance results, Bos decisions)."""
+        body = {k: v for k, v in plan.items() if k not in ("stale", "history")}
+        with self.store._lock, self.store._conn:
+            self.store._conn.execute("UPDATE research_plan SET body=? WHERE id=?",
+                                     (json.dumps(body, ensure_ascii=False), plan["id"]))
 
     def _save(self, plan: dict[str, Any]) -> None:
         body = {k: v for k, v in plan.items() if k != "stale"}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
-import type { Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
+import type { HppNeed, Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
 import { cn } from '@/lib/utils'
 
 /**
@@ -13,12 +13,12 @@ const ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.docx,.txt
 const fmtTime = (t?: number) => (t ? new Date(t * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—')
 const LED: Record<SourceRecord['status'], string> = {
   connected: 'green', parsed: 'green', committed: 'green', untested: 'amber', needs_ocr: 'amber', extracting: 'amber', error: 'red',
-  queued: 'amber', parsing: 'amber', paused: 'amber', cancelled: 'red', duplicate: 'amber',
+  queued: 'amber', parsing: 'amber', paused: 'amber', cancelled: 'red', duplicate: 'amber', design_ref: 'green',
 }
 const STATUS_LABEL: Record<SourceRecord['status'], string> = {
   connected: 'Aktif', parsed: 'Terparsing', committed: 'Terkirim ke Tahap 1', untested: 'Belum diuji',
   needs_ocr: 'Perlu OCR', extracting: 'OCR berjalan…', error: 'Gagal',
-  queued: 'Antre parsing', parsing: 'Parsing…', paused: 'Dijeda', cancelled: 'Dibatalkan', duplicate: 'Duplikat',
+  queued: 'Antre parsing', parsing: 'Parsing…', paused: 'Dijeda', cancelled: 'Dibatalkan', duplicate: 'Duplikat', design_ref: 'Referensi desain',
 }
 
 type DcTab = 'api' | 'file' | 'log' | 'rak' | 'ready'
@@ -235,6 +235,49 @@ function ReadyTabButton({ active, onClick }: { active: boolean; onClick: () => v
 
 const fmtDay = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
 
+const rpx = (v: number) => `Rp${Math.round(v).toLocaleString('id-ID')}`
+
+/** Menu terjual tanpa HPP/harga di wilayahnya: daftar + template CSV untuk diisi lalu diunggah kembali. */
+function HppNeeds({ regions }: { regions: RegionReadiness[] }) {
+  const withNeeds = regions.filter(r => (r.menuMissingHpp ?? 0) > 0)
+  const [sel, setSel] = useState('')
+  const [items, setItems] = useState<HppNeed[] | null>(null)
+  const region = sel || withNeeds[0]?.region || ''
+  const missing = withNeeds.find(r => r.region === region)?.menuMissingHpp
+  useEffect(() => {
+    if (!region) return
+    setItems(null)
+    officeClient.getHppNeeds(region).then(r => setItems(r.items)).catch(() => setItems([]))
+  }, [region, missing])
+  if (withNeeds.length === 0) return null
+  const total = withNeeds.reduce((a, r) => a + (r.menuMissingHpp ?? 0), 0)
+  return (
+    <>
+      <h4 className="section-title">Kebutuhan HPP &amp; harga ({total} menu)</h4>
+      <p className="muted">Menu yang terjual tetapi belum punya HPP &amp; harga dengan nama yang sama di wilayahnya. Finance (M6c) butuh
+        data ini. Unduh daftarnya, isi kolom <b>HPP</b> dan <b>Harga Resto Inc PB1</b>, lalu unggah kembali di tab Upload Berkas —
+        baris yang terisi langsung masuk rak harga &amp; HPP. Kolom <i>Kandidat</i> hanya saran nama mirip di sheet COGS
+        (mis. varian Hot/Level), tidak dipakai otomatis.</p>
+      <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
+        {withNeeds.map(r => (
+          <button key={r.region} className={cn('pixel-btn small', region === r.region && 'primary')} onClick={() => setSel(r.region)}>
+            {r.region} · {r.menuMissingHpp}/{r.menuSold}</button>))}
+        <a className="pixel-btn small push-right" href={`/bridge/needs/hpp.csv?region=${encodeURIComponent(region)}`}>⬇ Template {region}</a>
+        <a className="pixel-btn small" href="/bridge/needs/hpp.csv">⬇ Semua wilayah</a>
+      </div>
+      {items === null ? <p className="muted">Memuat…</p> : (
+        <table className="plan-table">
+          <thead><tr><th>Produk</th><th>Kategori</th><th>Porsi</th><th>Omset</th><th>Kandidat nama di COGS</th></tr></thead>
+          <tbody>{items.slice(0, 25).map(i => (
+            <tr key={i.product}><td>{i.inPlan && <span title="dipakai di Rencana Program">📋 </span>}{i.product}</td><td>{i.category ?? '—'}</td>
+              <td>{i.qty.toLocaleString('id-ID')}</td><td>{rpx(i.sales)}</td><td>{i.candidate ?? '—'}</td></tr>))}</tbody>
+        </table>
+      )}
+      {items && items.length > 25 && <small className="muted">… {items.length - 25} menu lagi di template.</small>}
+    </>
+  )
+}
+
 function PlanLink({ region }: { region: string }) {
   const plan = useOffice(s => s.plans.find(p => p.region === region))
   const step = useOffice(s => s.research[region])
@@ -306,6 +349,8 @@ function ReadinessTab() {
       {rd.regions.length === 0
         ? <p className="muted">Belum ada wilayah — wilayah dikenali dari sheet Target (daftar outlet per wilayah).</p>
         : <div className="ready-grid">{rd.regions.map(r => <RegionCard key={r.region} r={r} />)}</div>}
+
+      <HppNeeds regions={rd.regions} />
 
       {rd.unassigned.count > 0 && (
         <>

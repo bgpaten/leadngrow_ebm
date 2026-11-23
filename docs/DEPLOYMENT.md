@@ -414,6 +414,11 @@ cd frontend && npm ci && VITE_OFFICE_MODE=bridge npm run build && exit
 sudo rsync -a --delete /opt/leadngrow/frontend/dist/ /var/www/leadngrow/
 sudo systemctl restart leadngrow-bridge
 ```
+
+> M6d menambah dependensi **Pillow** (untuk mengukur palet warna desain) — sudah tercakup oleh
+> `pip install -r bridge/requirements.txt` di atas. Gambar AI pada banner memakai tool `image_generate` Hermes; tool itu
+> butuh penyedia gambar (mis. `FAL_KEY`) yang diatur admin di konfigurasi Hermes. Tanpa itu banner tetap dibuat
+> sebagai draf layout. Berkas banner disimpan di `bridge/data/design/` (ikut dicadangkan bersama `bridge/data/`).
 Jika skill di `hermes-profile/skills` berubah, bridge langsung memakainya setelah restart. Jika
 `hermes-profile/config.yaml` berubah, salin manual ke `~/.hermes/profiles/leadngrow/` (jangan menimpa
 `key` dan `.env` Anda) lalu restart gateway.

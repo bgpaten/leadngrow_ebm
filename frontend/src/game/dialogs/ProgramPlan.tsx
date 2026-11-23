@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useOffice } from '../store'
 import { officeClient } from '@/services/officeClient'
 import type { PlanCampaign, ProgramPlan } from '../types'
+import { CampaignReview, PlanQueue, STATUS, useQueue } from './PlanQueue'
+import { PdcaPanel } from './PdcaPanel'
 import { cn } from '@/lib/utils'
 
 /** M6b · Papan Strategi: Rencana Program per wilayah (Scout per produk + kampanye ber-SKU & outlet). */
@@ -20,7 +22,10 @@ const OBJ: Record<string, { label: string; cls: string }> = {
   reactivation: { label: '🔄 Reaktivasi', cls: 'obj-react' },
 }
 
-export function ProgramPlanDialog({ manual }: { manual: ReactNode }) {
+export function ProgramPlanDialog({ manual, initialView = 'plan' }: { manual?: ReactNode; initialView?: 'plan' | 'queue' | 'pdca' }) {
+  const [view, setView] = useState<'plan' | 'queue' | 'pdca'>(initialView)
+  const openProps = useOffice(s => (s.pdca?.proposals ?? []).filter(p => p.status === 'open').length)
+  const waiting = useQueue().filter(c => c.status === 'menunggu_bos').length
   const plans = useOffice(s => s.plans)
   const running = useOffice(s => s.research)
   const regions = useOffice(s => s.readiness?.regions ?? [])
@@ -43,7 +48,13 @@ export function ProgramPlanDialog({ manual }: { manual: ReactNode }) {
 
   return (
     <div className="dialog-body plan-dialog">
-      <h2 className="dialog-title"><span>📋</span> PAPAN STRATEGI · Rencana Program</h2>
+      <h2 className="dialog-title"><span>{view === 'plan' ? '📋' : view === 'queue' ? '🗂' : '📈'}</span> {view === 'plan' ? 'PAPAN STRATEGI · Rencana Program' : view === 'queue' ? 'BAKI PERSETUJUAN BOS · per kampanye' : 'WAR ROOM · PDCA Rencana Program'}</h2>
+      <div className="pixel-tabs">
+        <button className={cn(view === 'plan' && 'active')} onClick={() => setView('plan')}>Rencana per wilayah</button>
+        <button className={cn(view === 'queue' && 'active')} onClick={() => setView('queue')}>Antrean Bos{waiting ? ` (${waiting})` : ''}</button>
+        <button className={cn(view === 'pdca' && 'active')} onClick={() => setView('pdca')}>PDCA &amp; Pola{openProps ? ` (${openProps})` : ''}</button>
+      </div>
+      {view === 'pdca' ? <PdcaPanel /> : view === 'queue' ? <PlanQueue /> : <>
       <p className="muted" style={{ marginTop: 0 }}>Siklus riset berjalan per wilayah begitu datanya cukup: Data menganalisis penjualan → Scout meriset
         kompetitor per produk → Strategi menyusun kampanye ber-SKU &amp; outlet untuk horizon 3–12 bulan. Kampanye lalu menunggu Finance.</p>
 
@@ -80,10 +91,13 @@ export function ProgramPlanDialog({ manual }: { manual: ReactNode }) {
         </div>
       )}
 
-      <details className="plan-manual">
-        <summary>Kampanye manual (alur lama, di luar Rencana Program)</summary>
-        {manual}
-      </details>
+      {manual && (
+        <details className="plan-manual">
+          <summary>Kampanye manual (alur lama, di luar Rencana Program)</summary>
+          {manual}
+        </details>
+      )}
+      </>}
     </div>
   )
 }
@@ -153,12 +167,14 @@ function PlanView({ plan, canReplan, onReplan }: { plan: ProgramPlan; canReplan:
 
 function CampaignCard({ c }: { c: PlanCampaign }) {
   const o = OBJ[c.objective]
+  const st = STATUS[c.status] ?? { label: c.status, cls: 'badge-warning' }
+  const price = c.finance?.package ? (c.finance.package.finalPrice ?? c.finance.package.price) : null
   return (
     <div className="plan-card">
       <header>
         <span className="plan-date">{fmtD(c.actionDate)}<small> – {fmtD(c.endDate)}</small></span>
         <span className={cn('badge', o.cls)}>{o.label}</span>
-        <span className="badge badge-warning push-right">Menunggu Finance</span>
+        <span className={cn('badge push-right', st.cls)}>{st.label}{price ? ` · Rp${price.toLocaleString('id-ID')}` : ''}</span>
       </header>
       <b className="plan-name">{c.name}</b>
       {c.hook && <i className="muted">“{c.hook}”</i>}
@@ -166,7 +182,7 @@ function CampaignCard({ c }: { c: PlanCampaign }) {
       <div className="plan-skus">{c.skus.map(s => (
         <span key={s.product} className={cn('sku', !s.hasPrice && 'noprice')} title={`${s.evidence.qty.toLocaleString('id-ID')} porsi · ${rp(s.evidence.sales)} · ${s.evidence.outlets} outlet`}>
           {s.product}<small> · {s.role}{s.hasPrice ? '' : s.priceCandidate ? ` · harga? mirip ${s.priceCandidate}` : ' · harga belum ada'}</small></span>))}</div>
-      <details><summary>Alasan berbasis data</summary><ul className="plan-notes">{c.rationale.map((r, i) => <li key={i}>{r}</li>)}</ul></details>
+      <details><summary>Finance &amp; keputusan</summary><CampaignReview c={c} /></details>
     </div>
   )
 }

@@ -229,10 +229,23 @@ maks 12) dan muncul di Quest Log. Yang kurang menjadi **Permintaan Data** yang s
 Agu–Okt 2026: … unggah laporan penjualan 25 Agu 2026 – 31 Okt 2026"*. Permintaan otomatis tercoret begitu datanya
 masuk. Jumlah permintaan terbuka tampil di judul tab.
 
+**Kebutuhan HPP & harga.** Menu yang terjual tetapi belum punya HPP & harga dengan nama yang sama di
+wilayahnya dihitung per wilayah dan menjadi Permintaan Data (tidak menghalangi riset, tetapi dibutuhkan Finance).
+Langkahnya:
+1. Di bagian **Kebutuhan HPP & harga**, pilih wilayah lalu klik **⬇ Template {wilayah}** (atau **⬇ Semua wilayah**).
+   Berkas CSV berisi menu yang perlu diisi, diurutkan dari yang dipakai Rencana Program (📋) lalu omset terbesar.
+2. Isi kolom **HPP** dan **Harga Resto Inc PB1**. Kolom *Kandidat Nama di COGS* hanya saran nama mirip
+   (mis. "Dada Hot TA" → "Dada TA"); sistem tidak memakainya otomatis. Ingat: **TA = take away**, berbeda
+   dengan menu dine-in tanpa TA.
+3. Unggah berkas itu di tab **Upload Berkas**. Baris yang terisi masuk rak *Harga & HPP per wilayah*; baris
+   yang masih kosong tetap tercatat sebagai Permintaan Data. Boleh diisi bertahap.
+
 **Outlet tanpa wilayah.** Laporan penjualan WIT tidak mencantumkan wilayah, hanya outlet dan area. Outlet
 dicocokkan ke wilayah lewat nama di sheet Target (besar/kecil huruf dan spasi diabaikan). Outlet yang tidak ada di
 sheet Target mana pun dikelompokkan per area. Bos memilih wilayahnya lalu klik **Tetapkan** (bisa dilepas lagi).
-Sistem tidak menebak. Sheet COGS saja (mis. *COGS SBA*) tidak dianggap wilayah.
+Sistem tidak menebak. Sheet COGS saja tidak dianggap wilayah. Sheet *COGS SBA* dan *Sultan Adam* berasal dari
+perusahaan lama (kini semua di Evalinda Berkah Mandiri / D'Besto): disimpan sebagai arsip, diberi catatan, dan tidak
+dipakai Finance.
 
 ### 7.3 Kolom yang dikenali otomatis
 Minimal butuh **stok** dan **HPP**. Nama kolom tidak harus persis:
@@ -275,14 +288,29 @@ dan Strategi terlihat bekerja di kantor:
 Setiap kampanye berisi: tanggal aksi, tujuan, momen, **SKU dari data penjualan wilayah** (dengan angka
 omset, porsi, tren), outlet (semua, atau fokus ke outlet yang omsetnya turun untuk reaktivasi), kanal, dan
 **alasan berbasis data**. Kampanye tanpa SKU tidak dibuat. SKU yang harga/HPP-nya belum ada ditandai
-kuning — Finance akan memintanya. Status semua kampanye: **Menunggu Finance** (perhitungan Finance dan
-persetujuan Bos per kampanye menyusul di M6c).
+kuning — Finance akan memintanya. Setelah rencana tersusun, **Finance langsung menghitung** tiap kampanye
+(bab 10.1) dan statusnya tampil di kartu.
 
 Tab wilayah di atas papan: ✓ ada rencana · ⚠ ada data penjualan baru sejak rencana dibuat · ⏳ riset sedang
 berjalan · • data cukup tetapi belum ada rencana · … data belum cukup. Bos bisa klik **↻ Susun ulang**;
 rencana lama disimpan sebagai riwayat.
 
 Tanggal hari besar Islam dan Imlek adalah **perkiraan** — cek kalender resmi sebelum eksekusi.
+
+### 8.3 Studio Desain (easel di Studio Desain)
+Desainer meniru gaya desain perusahaan. Langkahnya:
+1. Klik **easel** di Studio Desain → **＋ Unggah contoh desain / logo** (PNG/JPG/WEBP, maks 5 MB). Unggah beberapa
+   banner/feed promo lama dan logo. Berkas yang namanya mengandung "logo" otomatis menjadi logo; ubah perannya lewat
+   pilihan di bawah gambar (Contoh desain · Logo · Bukan referensi).
+2. Sistem **mempelajari gaya**: palet warna diukur dari gambar, sedangkan tipografi, komposisi, motif, dan gaya foto
+   dibaca AI. Hasilnya tampil di *Gaya yang dipelajari*. Klik **↻ Pelajari ulang gaya** bila referensi berubah.
+3. Setiap kampanye yang sampai ke Bos otomatis dibuatkan **banner feed 1:1 dan story 9:16**. Teks, harga promo,
+   harga normal, hemat %, tanggal, dan jumlah outlet selalu diambil dari data, tidak ditulis AI. AI hanya membuat
+   foto/ilustrasinya. Bila mesin gambar AI belum diaktifkan admin, banner berlabel *draf layout · tanpa gambar AI*.
+4. Banner tampil di Studio Desain dan di kartu kampanye pada Baki Persetujuan. **🎨 Buat ulang desain** membuat
+   gambar AI baru. Setelah Bos menyetujui dengan harga sendiri, banner otomatis memakai harga itu.
+
+Tanpa contoh desain, banner tidak dibuat dan muncul Permintaan Data *Desain perusahaan*.
 
 ### 8.2 Kampanye manual (alur lama)
 Di bagian bawah papan, buka **Kampanye manual**:
@@ -313,6 +341,38 @@ Bagian **Riwayat pemicu** menunjukkan apa yang aktif, kapan, dan kampanye yang d
 ---
 
 ## 10. Approval Gate — meninjau dan menandatangani (Bos)
+
+### 10.1 Kampanye Rencana Program — Baki Persetujuan (per kampanye)
+Buka **Baki Persetujuan** di Ruang Bos, atau tab **Antrean Bos** di Papan Strategi. Semua kampanye dari semua
+Rencana Program diurutkan dari **tanggal aksi terdekat**. Klik sebuah baris untuk membuka laporan Finance.
+
+**Cara Finance menghitung (metode perusahaan, tidak membuat rumus sendiri).** Finance mempelajari metodenya
+dari formulir promo perusahaan di arsip: besar potongan margin diukur dari formulir (saat ini **30% dari margin**),
+lalu metode itu diuji ulang ke semua paket formulir (mis. "cocok 26/26 paket"). Tanpa formulir promo di arsip,
+Finance berhenti dan meminta data. SKU kampanye dihitung sebagai satu paket:
+
+| Langkah | Rumus |
+|---|---|
+| Per item | harga ex PB1 = harga inc ÷ 1,1 · margin = ex − HPP · potongan = margin × 30% · setelah potongan = ex − potongan |
+| Harga promo | Σ setelah potongan × 1,1 → **dibulatkan ke Rp500 terdekat**; Bos boleh menyesuaikan |
+| Profit paket | (harga promo ÷ 1,1 − Σ HPP) ÷ (harga promo ÷ 1,1) |
+| Target per outlet | rata-rata omset harian (penjualan 30 hari terakhir ÷ jumlah hari data) × % target wilayah; target paket = target omset ÷ harga promo; profit = target omset × profit paket; total 30 hari |
+| Budget media | budget formulir terakhir wilayah itu (jumlah × harga), dibandingkan dengan profit 30 hari |
+
+Sumber setiap harga/HPP ditampilkan (sheet & baris). Status kampanye:
+
+| Status | Arti |
+|---|---|
+| Menunggu data | HPP/harga salah satu SKU belum ada, atau formulir promo/% target wilayah belum ada. Isi lewat *Kebutuhan HPP & harga* (bab 7.2c); Finance menghitung ulang otomatis |
+| Kembali ke Strategi | Profit paket di bawah profit terendah yang pernah disetujui di formulir arsip |
+| Menunggu Bos | Finance lengkap — siap diputuskan |
+| Disetujui / Revisi / Ditolak | Keputusan Bos (tercatat siapa, kapan, catatan, harga Finance & harga final) |
+
+**Keputusan (Bos):** ubah **Harga promo final** bila perlu (profit & target dihitung ulang dengan harga itu; harga
+Finance tetap tercatat), isi catatan, lalu **✓ Setujui**, **↺ Revisi** (catatan wajib), atau **✕ Tolak**. Kampanye
+yang sudah diputuskan tidak dihitung ulang. Desain banner untuk kampanye yang disetujui menyusul (M6d).
+
+### 10.2 Kampanye manual (alur lama)
 
 Buka lewat **⚑ n APPROVAL** di top bar, meja/baki di Ruang Bos, atau kartu di kolom *Pending Approval*
 pada Pipeline. Jika ada beberapa kampanye, pilih lewat tab di atas dokumen.
@@ -383,7 +443,37 @@ dengan net margin. Perhitungan memakai inventori sampel (bukan kampanye tertentu
 
 ## 15. War Room PDCA & KPI
 
-Tab **PDCA** atau radar di War Room.
+### 15.1 PDCA Rencana Program (data nyata)
+Klik **radar di War Room** (atau tab **PDCA & Pola** di Papan Strategi).
+
+**Kapan dievaluasi.** Kampanye yang disetujui dievaluasi otomatis setelah periodenya selesai, asalkan laporan
+penjualan untuk **periode kampanye dan periode pembanding** (panjang sama, tepat sebelum promo) sudah diunggah.
+Kalau belum, muncul Permintaan Data dengan tanggal yang dibutuhkan, misalnya *"unggah laporan penjualan 15 Okt 2026 –
+28 Okt 2026 untuk outlet Sumbar"*. Bos bisa klik **↻ Evaluasi sekarang** untuk hasil sementara.
+
+**Standar "omset naik dan tidak ada resto sakit"** (bisa diubah Bos di *Standar keberhasilan*):
+
+| Syarat | Default |
+|---|---|
+| Omset wilayah naik | > 0% (rata-rata harian semua outlet wilayah, selama vs sebelum promo) |
+| Omset paket promo | ≥ target omset promo dari Finance |
+| Tidak ada resto sakit | resto sakit = omset turun > 5% **atau** capaian paket < 50% |
+| Profit paket | ≥ profit terendah yang pernah disetujui |
+
+Paket promo dihitung dari baris penjualan **berdiskon** untuk produk paket di outlet kampanye selama periode (laporan
+WIT belum punya kode promo). Insight media sosial ditampilkan sebagai pelengkap, bukan syarat. Ekspor insight
+Meta/TikTok (CSV/XLSX berisi tanggal dan reach/impressions) bisa diunggah di Pusat Data sampai API tersedia.
+
+**Sesudahnya:**
+- **Berhasil** → disimpan sebagai **Pola**. Pada momen yang sama berikutnya, Strategi memakai tujuan dan SKU pola itu.
+- **Belum berhasil** → Strategi membuat **usulan perombakan** untuk kampanye berikutnya di wilayah yang sama yang belum
+  berjalan: fokus ke resto sakit, ganti SKU yang tidak laku, atau ubah tujuan ke reaktivasi. Klik **✓ Terima & ajukan
+  ulang**: kampanye diubah, dihitung ulang Finance dan Desain, lalu kembali ke Baki Persetujuan untuk diputuskan lagi.
+  Atau **✕ Tolak**.
+
+### 15.2 KPI & PDCA kampanye manual (alur lama)
+
+Tab **PDCA** di top bar.
 
 | KPI (PRD §7) | Target |
 |---|---|
@@ -451,13 +541,16 @@ membuka baki persetujuan.
 
 ## 19. Batasan saat ini
 
-- **Tahap 7 (desain)** membuat nama draf aset, belum gambar sungguhan.
+- **Tahap 7 (desain)** pada kampanye manual (alur lama) masih nama draf aset. Kampanye Rencana Program sudah
+  dibuatkan banner (bab 8.3); gambar AI butuh mesin gambar di Hermes diaktifkan admin, dan banner masih SVG
+  (ekspor PNG menyusul bersama publikasi).
 - **Tahap 8 (publikasi)** default **mock** — tidak ada yang diposting. Mode live baru mendukung Facebook Page
   (perlu diaktifkan admin); Instagram, TikTok, WhatsApp belum.
-- **Angka PDCA** masih demo.
+- **Angka PDCA kampanye manual** (alur lama) masih demo; PDCA Rencana Program memakai data penjualan nyata (bab 15.1).
+- **Konektor API Meta/TikTok** belum ada; insight sosmed lewat unggah ekspor.
 - **Libur bergerak** belum ada di kalender. Rencana Program memakai tanggal perkiraan untuk Ramadan, Lebaran,
   Idul Adha, dan Imlek (2027–2029).
-- **Kampanye di Rencana Program** belum masuk Finance & persetujuan Bos (menyusul M6c).
+- **Kampanye di Rencana Program yang disetujui** belum dibuatkan desain & jadwal publikasi (menyusul M6d).
 - **Data kompetitor dari API/berkas Bos** belum bisa dimasukkan; Scout memakai pencarian web.
 - **Cek bentrok jadwal (IAT)** hanya membandingkan kampanye di sistem ini; sistem IAT perusahaan belum
   tersambung.
@@ -500,6 +593,9 @@ dan browser Chrome/Edge terbaru.
 | Permintaan Data | Daftar data yang masih kurang, dibuat otomatis dari gerbang kecukupan |
 | Rencana Program | Kumpulan kampanye per wilayah untuk 3–12 bulan, disusun Strategi dari data penjualan |
 | Horizon | Panjang rencana = jumlah bulan data penjualan, maks 12 |
+| Resto sakit | Outlet yang omsetnya turun > 5% atau capaian paket < 50% selama promo |
+| Pola | Promo yang berhasil, disimpan untuk dipakai lagi pada momen yang sama |
+| TA | Take away (dibawa pulang), mis. "Dada TA" — harganya terpisah dari menu dine-in |
 | Slow-moving / stok mengendap | Barang yang lama tidak terjual |
 | Net margin | (Pendapatan − HPP) ÷ pendapatan setelah diskon |
 | HPP | Harga pokok penjualan / modal per unit |

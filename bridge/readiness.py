@@ -25,8 +25,10 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sqlite3
 import time
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from .db import Store
@@ -34,6 +36,7 @@ from .db import Store
 log = logging.getLogger("bridge.readiness")
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
+SOLD_SQL = "SELECT outlet, product, MAX(category), SUM(qty), SUM(sales) FROM sales_effective GROUP BY outlet, product"
 MIN_DAYS = 90            # "3 bulan" penjualan
 DAYS_PER_MONTH = 30
 MAX_HORIZON = 12
@@ -43,6 +46,25 @@ MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt
 def okey(name: Any) -> str:
     """Outlet/area matching key: case and spacing do not matter."""
     return re.sub(r"\s+", " ", str(name or "")).strip().upper()
+
+
+ADDON_MAX_PRICE = 2000        # avg price/qty below this = add-on / packaging, not a menu item
+ADDON_RE = re.compile(r"add.?on|tambahan|kemasan|packaging|plastik|kantong|topping", re.I)
+VARIANT_RE = re.compile(r"\(lv\s*\d+\)|\bhot\b|\bpedas\b|\bori(ginal)?\b", re.I)
+
+
+def is_addon(name: str, category: Any, avg_price: float) -> bool:
+    return avg_price < ADDON_MAX_PRICE or bool(ADDON_RE.search(f"{category or ''} {name}"))
+
+
+def short(name: str) -> str:
+    return re.sub(r"\s*\((?:sumbar|kalsel|sumut|manado|jabodetabek)\)\s*", " ", name, flags=re.I).strip()
+
+
+def base_key(name: str) -> str:
+    """'Dada Hot TA (Lv3)' -> 'DADA TA' (TA = take away stays: it has its own price). Only used to SUGGEST a
+    price row; never applied silently."""
+    return okey(VARIANT_RE.sub(" ", short(name)))
 
 
 def month_span(start: date, end: date) -> str:
@@ -68,6 +90,9 @@ class Readiness:
         self.emit = emit
         self.triggers: Any = None   # for the trigger history entry when a region becomes ready
         self.research: Any = None   # M6b: starts Scout + Strategy for a region that just became ready
+        self.finance: Any = None    # M6c: re-runs campaigns waiting for data (e.g. HPP uploaded)
+        self.design: Any = None     # M6d: asks for company design references when campaigns need banners
+        self.pdca: Any = None       # M6e: evaluates finished campaigns whenever sales arrive
 
     # -------------------------------------------------------------- assignments
     def assignments(self) -> dict[str, dict[str, str]]:
@@ -100,6 +125,18 @@ class Readiness:
             ).fetchall()
         return sorted({r[0] for r in rows if r[0]})
 
+    def _sold(self) -> list:
+        """Sales per outlet x product. Heavy on a year of data, so it runs on its own read-only connection
+        (WAL) instead of holding the store lock the UI requests need."""
+        if self.store.path == ":memory:":
+            with self.store._lock:
+                return self.store._conn.execute(SOLD_SQL).fetchall()
+        conn = sqlite3.connect(Path(self.store.path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+        try:
+            return conn.execute(SOLD_SQL).fetchall()
+        finally:
+            conn.close()
+
     @staticmethod
     def _mapper(master: list, asg: dict[str, dict[str, str]]):
         """outlet -> region: Target-sheet outlet list (by name), then Bos assignments (outlet beats area)."""
@@ -129,8 +166,10 @@ class Readiness:
             cover = q("SELECT DISTINCT date, outlet FROM sales_cover")
             promo_calc = q("SELECT COUNT(*), COUNT(DISTINCT promo_id) FROM promo_package")[0]
             region_params = {r: (pct, div) for r, pct, div in q("SELECT name, target_pct, days_divisor FROM master_region")}
+            priced = q("SELECT region, product FROM price_region WHERE hpp > 0")
         regions = self.regions()
         asg = self.assignments()
+        sold = self._sold()
         region_for, area_of = self._mapper(master, asg)
         region_outlets: dict[str, set[str]] = {r: set() for r in regions}
         for n, r, _ in master:
@@ -150,6 +189,7 @@ class Readiness:
                 u = unassigned.setdefault(okey(outlet), {"outlet": outlet.strip(), "area": area_of.get(okey(outlet)), "days": 0})
                 u["days"] += 1
         all_dates = sorted({d for d, _ in cover})
+        needs = self._hpp_needs(sold, priced, region_for)
 
         prev = {r["region"]: r for r in (self.store.get_setting("readiness") or {}).get("regions") or []}
         out_regions = []
@@ -174,17 +214,24 @@ class Readiness:
                  "blocking": False, "detail": f"{promo_calc[0]} paket dari {promo_calc[1]} formulir" if promo_calc[0]
                  else "belum ada formulir promo perusahaan"},
             ]
+            nd = needs.get(r) or {"menu": 0, "count": 0}
+            if nd["menu"]:
+                checks.append({"key": "hpp_menu", "label": "HPP & harga menu terjual (Finance)", "ok": nd["count"] == 0,
+                               "blocking": False,
+                               "detail": f"{nd['menu'] - nd['count']} dari {nd['menu']} menu terjual sudah ada"
+                               + (f" · {nd['count']} belum (daftar bisa diunduh)" if nd["count"] else "")})
             ready = all(c["ok"] for c in checks if c["blocking"])
             p = prev.get(r) or {}
             out_regions.append({
                 "region": r, "ready": ready, "checks": checks,
                 "salesDays": days, "salesFrom": dates[0] if dates else None, "salesTo": dates[-1] if dates else None,
                 "months": round(months, 1), "horizonMonths": min(MAX_HORIZON, math.floor(months)) if ready else 0,
-                "outlets": n_out, "salesOutlets": n_sales_out,
+                "outlets": n_out, "salesOutlets": n_sales_out, "menuSold": nd["menu"], "menuMissingHpp": nd["count"],
                 "targetPct": (region_params.get(r) or (None, None))[0], "daysDivisor": (region_params.get(r) or (None, None))[1],
                 "readySince": (p.get("readySince") or time.time()) if ready else None,
             })
 
+        self.store.set_setting("hppNeeds", {"evaluatedAt": time.time(), "regions": needs})
         requests = self._requests(out_regions, unassigned)
         state = {
             "evaluatedAt": time.time(),
@@ -222,6 +269,21 @@ class Readiness:
                 else:
                     text = f"Penjualan {name}: belum ada; unggah laporan penjualan minimal 3 bulan terakhir untuk outlet {name}."
                 need[f"{name}:sales"] = {"region": name, "kind": "sales", "text": text, "missingDays": missing}
+            if r.get("menuMissingHpp"):
+                need[f"{name}:hpp"] = {
+                    "region": name, "kind": "hpp", "missingItems": r["menuMissingHpp"],
+                    "text": (f"HPP & harga {name}: {r['menuMissingHpp']} dari {r['menuSold']} menu terjual belum ada — "
+                             f"unduh daftarnya (Pusat Data → Kecukupan), isi kolom HPP & harga, lalu unggah kembali.")}
+        for p in (self.research.plans() if self.research else []):
+            for c in p["campaigns"]:
+                pd = c.get("pdca") or {}
+                if c["status"] == "disetujui" and pd.get("status") == "menunggu_data":
+                    need[f"{c['id']}:pdca"] = {"region": c["region"], "kind": "pdca",
+                                               "text": f"Hasil kampanye '{c['name']}': unggah {pd.get('missing')}."}
+        if self.design and self.design.needs_refs():
+            need["*:design"] = {"region": None, "kind": "design",
+                                "text": ("Desain perusahaan: unggah contoh desain promo (banner, feed Instagram, poster) dan logo "
+                                         "di Studio Desain — Desainer meniru gayanya untuk banner kampanye.")}
         if unassigned:
             areas = sorted({u["area"] for u in unassigned.values() if u["area"]})
             need["*:assign"] = {"region": None, "kind": "assign",
@@ -244,12 +306,57 @@ class Readiness:
         self.store.set_setting("dataRequests", items)
         return items
 
+    @staticmethod
+    def _hpp_needs(sold: list, priced: list, region_for) -> dict[str, dict[str, Any]]:
+        """Per region: menu items sold there that have no HPP under the same name in that region's price list.
+        The name must match exactly (case/spacing aside); a similar name is only offered as a candidate."""
+        have: dict[str, set[str]] = {}
+        base: dict[str, dict[str, str]] = {}
+        for reg, prod in priced:
+            have.setdefault(reg, set()).add(okey(prod))
+            base.setdefault(reg, {}).setdefault(base_key(prod), prod)
+        agg: dict[str, dict[str, list]] = {}
+        for outlet, prod, cat, qty, sales in sold:
+            reg = region_for(outlet)
+            if not reg or not prod:
+                continue
+            a = agg.setdefault(reg, {}).setdefault(prod, [cat, 0.0, 0.0])
+            a[1] += qty or 0
+            a[2] += sales or 0
+        out: dict[str, dict[str, Any]] = {}
+        for reg, prods in agg.items():
+            menu = {p: v for p, v in prods.items() if v[1] > 0 and v[2] > 0 and not is_addon(p, v[0], v[2] / v[1])}
+            hv = have.get(reg, set())
+            items = [{"product": p, "category": v[0], "qty": round(v[1]), "sales": round(v[2]),
+                      "candidate": base.get(reg, {}).get(base_key(p))}
+                     for p, v in menu.items() if okey(p) not in hv and okey(short(p)) not in hv]
+            items.sort(key=lambda x: -x["sales"])
+            out[reg] = {"menu": len(menu), "count": len(items), "items": items}
+        return out
+
+    def hpp_needs(self, region: str | None = None, plan_skus: dict[str, set[str]] | None = None) -> list[dict[str, Any]]:
+        regs = (self.store.get_setting("hppNeeds") or {}).get("regions") or {}
+        rows = []
+        for reg in sorted(regs):
+            if region and reg.lower() != region.lower():
+                continue
+            in_plan = (plan_skus or {}).get(reg, set())
+            for it in regs[reg]["items"]:
+                rows.append({"region": reg, **it, "inPlan": it["product"] in in_plan})
+        rows.sort(key=lambda x: (x["region"], not x["inPlan"], -x["sales"]))
+        return rows
+
     # ---------------------------------------------------------- async wrapper
     async def refresh(self, reason: str = "") -> dict[str, Any]:
         import asyncio
         before = self.store.get_setting("readiness") or {}
         was_ready = {r["region"] for r in before.get("regions") or [] if r.get("ready")}
         open_before = {x["id"] for x in before.get("requests") or [] if x["status"] == "open"}
+        if self.pdca:
+            try:
+                await self.pdca.refresh()
+            except Exception:  # noqa: BLE001 — PDCA must never break the gate
+                log.exception("pdca refresh failed")
         state = await asyncio.to_thread(self.evaluate)
         await self.emit({"type": "readiness.updated", "readiness": state})
         for r in state["regions"]:
@@ -261,6 +368,11 @@ class Readiness:
                     await self.triggers._record("readiness", f"data cukup · {r['region']}", None, text)
                 if self.research:
                     self.research.start(r["region"], "auto")
+        if self.finance:
+            try:
+                await self.finance.refresh()
+            except Exception:  # noqa: BLE001 — finance must never break the gate
+                log.exception("finance refresh failed")
         new = [x for x in state["requests"] if x["status"] == "open" and x["id"] not in open_before]
         for x in new:
             await self.emit({"type": "log", "tone": "warn", "text": f"permintaan data  {x['text']}"})

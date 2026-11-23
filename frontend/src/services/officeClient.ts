@@ -1,6 +1,6 @@
 import { useOffice } from '@/game/store'
 import { runSimulation, resolveApproval, startCampaignFromInput } from '@/game/simulation'
-import type { BridgeHealth, CampaignDraft, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
+import type { BridgeHealth, CampaignDraft, DesignState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
 import { hermesClient, onHermesEvent } from './hermesClient'
 
 /**
@@ -232,8 +232,62 @@ export const officeClient = {
     return r
   },
 
+  async uploadDesignRef(file: File): Promise<SourceRecord> {
+    if (file.size > 5 * 1024 * 1024) throw new Error('gambar referensi maksimal 5 MB')
+    const contentBase64 = await fileToBase64(file)
+    const r = await post<SourceRecord>('/bridge/sources/upload', { filename: file.name, mime: file.type, contentBase64, purpose: 'design' })
+    await officeClient.getDesign()
+    return r
+  },
+
+  async getDesign(): Promise<DesignState | null> {
+    if (OFFICE_MODE !== 'bridge') return null
+    const r = await fetch('/bridge/design')
+    if (!r.ok) return null
+    const d = await r.json() as DesignState
+    useOffice.setState({ design: d })
+    return d
+  },
+
+  async setDesignRole(sid: string, role: 'contoh' | 'logo' | null) {
+    const d = await post<DesignState>(`/bridge/sources/${encodeURIComponent(sid)}/design-role`, { role }, 'PUT')
+    useOffice.setState({ design: d })
+  },
+
+  async learnDesign() {
+    const d = await post<DesignState>('/bridge/design/learn', {})
+    useOffice.setState({ design: d })
+  },
+
+  async regenDesign(cid: string) {
+    return post<unknown>(`/bridge/plan-campaigns/${encodeURIComponent(cid)}/design`, {})
+  },
+
+  async setPdcaStandard(patch: Record<string, number>) {
+    const st = await post<PdcaState>('/bridge/pdca/standard', patch, 'PUT')
+    useOffice.setState({ pdca: st })
+  },
+
+  async evaluatePdca(cid: string) {
+    return post<unknown>(`/bridge/plan-campaigns/${encodeURIComponent(cid)}/pdca`, {})
+  },
+
+  async decideProposal(id: string, accept: boolean) {
+    return post<unknown>(`/bridge/proposals/${encodeURIComponent(id)}/decision`, { accept })
+  },
+
+  async decidePlanCampaign(id: string, decision: 'approve' | 'revise' | 'reject', notes: string, price?: number) {
+    return post<unknown>(`/bridge/plan-campaigns/${encodeURIComponent(id)}/decision`, { decision, notes, price: price ?? null })
+  },
+
   async runResearch(region: string): Promise<{ started: boolean }> {
     return post<{ started: boolean }>('/bridge/research/run', { region })
+  },
+
+  async getHppNeeds(region: string): Promise<{ count: number; items: HppNeed[] }> {
+    const r = await fetch(`/bridge/needs/hpp?region=${encodeURIComponent(region)}`)
+    if (!r.ok) throw new Error(`kebutuhan HPP: HTTP ${r.status}`)
+    return r.json()
   },
 
   // ------------------------------------------------ M6a-3 readiness gate

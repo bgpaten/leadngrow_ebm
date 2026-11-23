@@ -124,7 +124,8 @@ export interface SourceRecord {
   type: 'api' | 'file'
   name: string
   status: 'untested' | 'connected' | 'error' | 'parsed' | 'needs_ocr' | 'extracting' | 'committed'
-    | 'queued' | 'parsing' | 'paused' | 'cancelled' | 'duplicate'
+    | 'queued' | 'parsing' | 'paused' | 'cancelled' | 'duplicate' | 'design_ref'
+  designRole?: 'contoh' | 'logo' | null
   uploadedBy: string
   createdAt: number
   lastSync?: number
@@ -177,6 +178,60 @@ export interface PlanCampaign {
   moment: string; momentKind: string; estimate: boolean; actionDate: string; endDate: string
   skus: PlanSku[]; outlets: { mode: 'all' | 'focus'; count: number; list: string[] }; channels: string[]
   rationale: string[]; competitors: CompetitorFinding[]; status: string; source: 'template' | 'hermes'
+  finance?: PlanFinance
+  design?: CampaignDesign
+  pdca?: PlanPdca
+  decision?: { decision: 'approve' | 'revise' | 'reject'; notes: string; by: string; at: number; financePrice: number | null; finalPrice: number | null }
+}
+/** M6e PDCA */
+export interface PlanPdca {
+  at: number; status: 'dievaluasi' | 'menunggu_data'; final?: boolean; missing?: string
+  period: { from: string; to: string; days: number }; comparison: { from: string; to: string; days: number }
+  success?: boolean; checks?: { regionUp: boolean; packageTarget: boolean; noSickOutlet: boolean; profit: boolean }
+  region?: { avgDaily: number; avgDailyBefore: number; upliftPct: number | null; outlets: number }
+  package?: { price: number; sold: number; omset: number; targetOmset: number; achievementPct: number | null; profitPct: number | null
+    minProfitPct: number | null; estimated: boolean; skus: { product: string; promoQty: number; qtyBefore: number }[] }
+  outlets?: { outlet: string; avgDaily: number; avgDailyBefore: number; changePct: number | null; pkgs: number; targetPkgs: number; achievementPct: number | null; sick: boolean; reasons: string[] }[]
+  sickOutlets?: string[]; social?: { platform: string; posts: number; reach: number | null; impressions: number | null; engagement: number | null; clicks: number | null }[]
+  attribution?: string
+}
+export interface PdcaState {
+  standard: Record<string, number>
+  patterns: { id: string; campaignId: string; region: string; moment: string; momentKind: string; objective: string; skus: string[]; categories: string[]
+    mechanic: string; price: number | null; savingPct: number | null; channels: string[]; result: { regionUpliftPct: number | null; achievementPct: number | null; profitPct: number | null }; at: number }[]
+  proposals: { id: string; region: string; planId: string; fromCampaign: string; targetCampaign: string; targetName: string; kind: string; text: string
+    status: 'open' | 'diterima' | 'ditolak'; createdAt: number; decidedAt?: number; decidedBy?: string }[]
+  connectors: { id: string; name: string; status: string; note?: string; rows?: number; dateFrom?: string | null; dateTo?: string | null }[]
+}
+/** M6d design */
+export interface CampaignDesign {
+  status: 'siap' | 'menunggu_referensi'; at: number; note?: string; source?: string; styleAt?: number; price?: number | null
+  hero?: { prompt: string; files: Record<string, string>; error?: string }
+  assets?: { format: 'feed' | 'story'; ratio: string; width: number; height: number; url: string }[]
+}
+export interface DesignStyle {
+  at?: number; ok?: boolean; reason?: string; source?: string; palette?: { hex: string; share: number }[]; font?: string | null
+  typography?: string; layout?: string; motifs?: string; tone?: string; imagery?: string; summary?: string
+}
+export interface DesignState { style: DesignStyle; refs: { id: string; name: string; role: 'contoh' | 'logo' | null; createdAt?: number }[]; needsRefs: boolean }
+/** M6c Finance (company method §10) */
+export interface PlanFinance {
+  at: number; status: string
+  method: { cutPct?: number; cutSamples?: number; cutAgree?: number; packagesChecked?: number; packagesMatched?: number; rounding?: string; minProfitPct?: number | null }
+  missing: { kind: string; text: string; product?: string; candidate?: string | null }[]
+  warnings: string[]
+  package?: {
+    items: { name: string; priceInc: number; priceEx: number; hpp: number; margin: number; marginAfter: number; slashing: number; priceAfter: number; profitPct: number | null }[]
+    sumAfterEx: number; inTax: number; price: number; roundingDelta: number; hppSum: number; normalPrice: number
+    profitPct: number | null; savingPct: number | null; sources: { product: string; priceRow: string; source: string }[]
+    finalPrice?: number; finalProfitPct?: number | null; finalSavingPct?: number | null
+  }
+  targets?: {
+    from: string | null; to: string | null; targetPct: number; sheetDivisor: number | null
+    outlets: { outlet: string; sales: number; days: number; avgDaily: number; targetOmset: number; targetPkgs: number | null; profit: number; finalPkgs?: number; finalProfit?: number }[]
+    omsetDaily: number; profitDaily: number; omset30: number; profit30: number; pkgsDaily: number; finalProfit30?: number
+  }
+  budget?: { fromPromo: string; total: number; vsProfit30: number; items: { category: string | null; item: string; qty: number | null; price: number | null; total: number; source: string }[] }
 }
 export interface ProgramPlan {
   id: string; region: string; status: 'active' | 'superseded'; createdAt: number; trigger: 'auto' | 'manual'; stale: boolean
@@ -200,13 +255,15 @@ export interface ProgramPlan {
 }
 export interface ResearchState { plans: ProgramPlan[]; running: { region: string; step: string; trigger: string; startedAt: number }[] }
 /** M6a-3 readiness gate per region */
-export interface ReadinessCheck { key: 'outlets' | 'prices' | 'hpp' | 'sales' | 'promo_calc'; label: string; ok: boolean; blocking: boolean; detail: string }
+export interface ReadinessCheck { key: 'outlets' | 'prices' | 'hpp' | 'sales' | 'promo_calc' | 'hpp_menu'; label: string; ok: boolean; blocking: boolean; detail: string }
 export interface RegionReadiness {
   region: string; ready: boolean; checks: ReadinessCheck[]; salesDays: number; salesFrom: string | null; salesTo: string | null
   months: number; horizonMonths: number; outlets: number; salesOutlets: number; targetPct: number | null; daysDivisor: number | null
   readySince: number | null
+  menuSold?: number; menuMissingHpp?: number
 }
-export interface DataRequest { id: string; region: string | null; kind: 'outlets' | 'cogs' | 'sales' | 'assign'; text: string; status: 'open' | 'done'; createdAt: number; doneAt: number | null; missingDays?: number }
+export interface DataRequest { id: string; region: string | null; kind: 'outlets' | 'cogs' | 'sales' | 'assign' | 'hpp' | 'design' | 'pdca'; text: string; status: 'open' | 'done'; createdAt: number; doneAt: number | null; missingDays?: number }
+export interface HppNeed { region: string; product: string; category: string | null; qty: number; sales: number; candidate: string | null; inPlan: boolean }
 export interface Readiness {
   evaluatedAt: number; minDays: number; salesFrom: string | null; salesTo: string | null
   regions: RegionReadiness[]
@@ -225,7 +282,9 @@ export interface ApprovalCard {
   targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
 }
 export type OfficeEvent =
-  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState }
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState }
+  | { type: 'pdca.updated'; pdca: PdcaState }
+  | { type: 'design.updated'; style: DesignStyle }
   | { type: 'readiness.updated'; readiness: Readiness }
   | { type: 'plan.updated'; plan: ProgramPlan }
   | { type: 'research.status'; region: string; step: string | null; running: boolean }
@@ -267,7 +326,7 @@ export interface TerminalLog { id: string; time: string; text: string; tone?: 'i
 
 export interface DialogState {
   kind: 'character' | 'approval' | 'data-api' | 'data-log' | 'calendar' | 'warroom'
-      | 'strategy' | 'margin' | 'intel' | 'broadcast' | 'radar' | 'trigger' | null
+      | 'strategy' | 'plan-queue' | 'design' | 'margin' | 'intel' | 'broadcast' | 'radar' | 'trigger' | null
   agentId?: string
   campaignId?: string
   tab?: 'api' | 'file' | 'log' | 'rak' | 'ready'

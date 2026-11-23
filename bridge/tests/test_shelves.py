@@ -15,7 +15,7 @@ from bridge.app import create_app
 from bridge.bigdata import BigData
 from bridge.config import Settings
 from bridge.db import Store
-from bridge.shelves import Shelver, classify, round500, to_date
+from bridge.shelves import LEGACY_RE, Shelver, classify, round500, to_date
 
 NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 
@@ -145,6 +145,11 @@ class Helpers(unittest.TestCase):
 
     def test_classify_unknown_is_not_guessed(self):
         self.assertEqual(classify({"columns": ["Menu", "Harga"], "rawHead": [["Menu", "Harga"]]}), "unknown")
+
+    def test_legacy_company_sheets(self):
+        # SBA & Sultan Adam = former companies (now Evalinda Berkah Mandiri): flagged as history
+        self.assertEqual([bool(LEGACY_RE.search(n)) for n in ("COGS SBA", "Sultan Adam", "COGS SUMBAR", "Target Kalsel")],
+                         [True, True, False, False])
 
 
 class ShelveTest(unittest.TestCase):

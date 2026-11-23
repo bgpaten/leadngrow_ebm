@@ -190,10 +190,18 @@ Tahap 4 (Kalender) melebur ke Tahap 3: kalender = jadwal kampanye di dalam Renca
 | 15 | Potongan margin | **30% tetap** (sama di semua wilayah contoh); tetap disimpan sebagai parameter |
 | 16 | Harga bahan baku | Boleh diunggah; jika belum ada, HPP diambil dari kolom HPP sheet COGS |
 | 17 | Data besar | Upload bertahap + proses di latar belakang, boleh lambat asal tidak crash (§14) |
+| 18 | Sheet Target | Angka di sheet Target (mis. Rp304,4 jt omset 30 hari Sumbar) adalah **target promo yang diajukan** (promo KKS di Sumbar) bila promo itu rilis — bukan target wilayah |
+| 19 | "TA" | **Take away**. "Dada TA" ≠ "Dada" (dine-in); nama TA tetap dipertahankan saat mencocokkan harga |
+| 20 | HPP belum ada | Data HPP belum tersedia → sistem **mendaftar kebutuhan HPP & harga** per wilayah di arsip (template CSV), diisi dan diunggah kemudian |
+| 21 | Pembulatan harga promo | Finance menghitung ke **Rp500 terdekat**; Bos boleh menyesuaikan harga akhir di kartu persetujuan (angka hitungan & penyesuaian Bos sama-sama dicatat) |
+| 22 | SBA & Sultan Adam | **Nama perusahaan lama**, sudah tidak beroperasi. Sekarang semua di satu perusahaan: **Evalinda Berkah Mandiri (D'Besto)**. Sheet `COGS SBA` & `Sultan Adam` = arsip historis, bukan wilayah/lini menu aktif, tidak dipakai Finance |
+| 23 | Kunyah & Nasi Kabsah | **Nama SKU produk** biasa → ikut siklus promo seperti produk lain (dipilih Strategi bila datanya mendukung). Sheet `Kunyah` = data resep before/after SKU Kunyah; sheet `Nasi Saudi` = HPP R&D SKU Nasi Kabsah |
 
 ---
 
 ## 8. Temuan dari contoh data promo perusahaan
+
+Perusahaan: **Evalinda Berkah Mandiri (D'Besto)** — satu perusahaan untuk semua wilayah (keputusan #22).
 
 Berkas berisi **25 sheet**: 4 sheet (COGS, Promo, Target, Budget) untuk tiap wilayah **Sumbar, Kalsel,
 Jabodetabek, Sumut, Manado**, ditambah 4 sheet **HPP menu/produk** (dikoreksi 23 Nov — sebelumnya keliru
@@ -201,12 +209,12 @@ disebut brand; ini juga bukan nama combo):
 
 | Sheet | Isi sebenarnya |
 |---|---|
-| `COGS SBA` | HPP & harga **menu minuman** (Thai Tea, Green Tea, Taro, Cookies N Cream, Mango Float, Lemon/Apple/Mango Tea, Red Velvet, Boba/Cookie Putters…), bahan berlabel "Biang … SUMBAR". Arti singkatan "SBA" belum diketahui |
-| `Sultan Adam` | Menu **bakso** (Kuah Sapi/KS, Kuah Ayam/KA, varian) dengan "Harga Kalimantan", **HPP + BOP 13%**, harga online, target penjualan per porsi. "BANJARMASIN - SULTAN ADAM" adalah **outlet** di sheet Target Kalsel → kemungkinan menu khusus outlet itu |
-| `Kunyah` | Produk **Kunyah** (Small/Medium/Large/Sadas/Lada Hitam/Box) dengan perbandingan **Before/After** perubahan resep (berat mentah/matang, porsi per batch) dan dampaknya ke HPP & margin |
-| `Nasi Saudi` | **HPP R&D menu baru** ("HPP MENU EBM": Nasi Kabsah, Sambal Ndomble) lengkap dengan harga bahan baku & BOM |
+| `COGS SBA` | HPP & harga **menu minuman** (Thai Tea, Green Tea, Taro, Cookies N Cream, Mango Float, Lemon/Apple/Mango Tea, Red Velvet, Boba/Cookie Putters…), bahan berlabel "Biang … SUMBAR". **SBA = perusahaan lama** (sudah tidak ada, #22) → arsip historis |
+| `Sultan Adam` | Menu **bakso** (Kuah Sapi/KS, Kuah Ayam/KA, varian) dengan "Harga Kalimantan", **HPP + BOP 13%**, harga online, target penjualan per porsi. "BANJARMASIN - SULTAN ADAM" adalah **outlet** di sheet Target Kalsel → **Sultan Adam = perusahaan lama** (sudah tidak ada, #22) → arsip historis |
+| `Kunyah` | **SKU Kunyah** (#23) (Small/Medium/Large/Sadas/Lada Hitam/Box) dengan perbandingan **Before/After** perubahan resep (berat mentah/matang, porsi per batch) dan dampaknya ke HPP & margin |
+| `Nasi Saudi` | **HPP R&D SKU baru Nasi Kabsah** (#23) ("HPP MENU EBM" — EBM kemungkinan Evalinda Berkah Mandiri: Nasi Kabsah, Sambal Ndomble) lengkap dengan harga bahan baku & BOM |
 
-Catatan: singkatan "KS" dipakai untuk dua hal berbeda — *Kriuk & Sajuak* (combo promo Sumbar) dan *Kuah Sapi*
+Catatan: "TA" pada nama menu = **take away** (mis. "Dada TA"). Singkatan "KS" dipakai untuk dua hal berbeda — *Kriuk & Sajuak* (combo promo Sumbar) dan *Kuah Sapi*
 (menu bakso). Master produk harus menyimpan nama lengkap, bukan singkatan.
 
 Contoh dua wilayah pertama:
@@ -242,7 +250,7 @@ berisi daftar outlet + target masing-masing.
 
 | Master | Kolom inti | Sumber awal (dari contoh) |
 |---|---|---|
-| **Lini menu** | nama (ayam, minuman, bakso, …), metode HPP (resep saja / + BOP %), outlet/wilayah yang menjual | sheet COGS per wilayah, COGS SBA, Sultan Adam |
+| **Lini menu** | nama (ayam, minuman, bakso, …), metode HPP (resep saja / + BOP %), outlet/wilayah yang menjual | sheet COGS per wilayah (COGS SBA & Sultan Adam = perusahaan lama, arsip saja) |
 | **Wilayah** | kode, nama (Sumbar, Kalsel, Jabodetabek, Sumut, Manado, …), pajak resto (PB1 10%), **% target promo** | nama sheet, sheet Target |
 | **Outlet** | kode, nama ("PADANG - AIR PACAH"), wilayah, area, kota, status aktif | sheet Target, kolom `Outlet`/`Area` laporan penjualan |
 | **Produk** | nama, kategori, varian, aktif | COGS (kanan), laporan penjualan |
@@ -286,7 +294,7 @@ Potongan yang dirasakan pelanggan tetap bisa ditampilkan (KS1: Rp25.500 → Rp22
 | Target omset promo | Rata-rata omset harian × **% target wilayah** (Sumbar/Kalsel/Sumut 5%, Jabodetabek 3%, Manado 7%) |
 | Target paket | Target omset ÷ rata-rata harga promo (contoh Rp26.100) |
 | Perkiraan profit | Target omset × rata-rata profit (29,3%) |
-| Total wilayah 30 hari | Σ target harian outlet × 30 (contoh: omset Rp304,4 jt, profit Rp97,2 jt) |
+| Total promo 30 hari | Σ target harian outlet × 30 = target **promo yang diajukan** bila rilis (contoh promo KKS Sumbar: omset Rp304,4 jt, profit Rp97,2 jt) |
 
 ### 10.3 Budget media (sheet Budget)
 Σ (jumlah × harga) per item media (poster, spanduk, KOL). Ditampilkan di kartu persetujuan dan dibandingkan
@@ -325,10 +333,9 @@ Promo berhasil → disimpan sebagai **Pola**. Ada resto sakit → Strategi menga
 
 ## 12. Pertanyaan terbuka
 
-Tidak ada yang memblokir. Keputusan #13–#17 menjawab pertanyaan sebelumnya. Yang bisa disusulkan kapan saja:
-1. Arti singkatan **"SBA"** pada `COGS SBA` (menu minuman).
-2. Apakah sheet **Sultan Adam** = menu bakso khusus outlet BANJARMASIN - SULTAN ADAM (atau lini menu yang lebih luas)?
-3. Apakah menu bakso, Kunyah, dan menu R&D (Nasi Kabsah) ikut siklus promo, atau fokus menu ayam & minuman dulu?
+Tidak ada yang memblokir. Keputusan #13–#23 menjawab pertanyaan sebelumnya. Yang bisa disusulkan kapan saja:
+1. ~~Arti "SBA"~~ dan ~~sheet Sultan Adam~~ → terjawab (#22): perusahaan lama, kini Evalinda Berkah Mandiri (D'Besto).
+2. ~~Kunyah & Nasi Kabsah~~ → terjawab (#23): nama SKU produk, ikut siklus promo seperti produk lain.
 
 ---
 
@@ -402,9 +409,9 @@ Karena data besar dan rak adalah fondasi semua tahap, M6a dipecah dan didahuluka
 | **M6a-2** ✅ | Rak berlabel + pengenalan jenis per sheet + import workbook promo (COGS/Promo/Target/Budget → master & promo) + parser laporan penjualan (tanggal serial Excel) + agregat harian | Workbook contoh terurai jadi master wilayah/outlet/produk/harga/HPP; penjualan → agregat harian |
 | **M6a-3** ✅ | Gerbang kecukupan per wilayah + Permintaan Data; hapus pemicu "upload = kampanye" | Checklist per wilayah; tidak ada kampanye otomatis dari upload |
 | **M6b** ✅ | Scout terarah per produk + Rencana Program per wilayah | Rencana 3–12 bulan, kampanye ber-SKU + outlet |
-| M6c | Finance dengan metode §10 (30% margin, pembulatan Rp500, target per outlet, budget) + laporan di kartu Bos | Angka sama persis dengan formulir contoh |
-| M6d | Desain dari referensi gaya + generate banner | Banner di kartu persetujuan |
-| M6e | PDCA (penjualan + konektor sosmed) + standar §10.5 + Pola + usulan perombakan | Skor promo, resto sakit terdeteksi, pola tersimpan |
+| **M6c** ✅ | Finance dengan metode §10 (30% margin, pembulatan Rp500, target per outlet, budget) + laporan di kartu Bos | Angka sama persis dengan formulir contoh |
+| **M6d** ✅ | Desain dari referensi gaya + generate banner | Banner di kartu persetujuan |
+| **M6e** ✅ | PDCA (penjualan + konektor sosmed) + standar §10.5 + Pola + usulan perombakan | Skor promo, resto sakit terdeteksi, pola tersimpan |
 
 ### Status M6a-1 (selesai 23 Nov 2026)
 - `bridge/bigdata.py`: sesi upload potongan 5 MB (`/bridge/uploads`, checksum SHA-256 per potongan, bisa
@@ -430,7 +437,7 @@ Karena data besar dan rak adalah fondasi semua tahap, M6a dipecah dan didahuluka
   `master_region/outlet/product`, `price_region` (HPP & harga per wilayah, ber-`valid_from`), `recipe`,
   `promo_form`, `promo_package`, `promo_target`, `promo_target_summary`, `promo_budget`, `sales_daily`.
   Wilayah diambil dari nama sheet (`COGS Kalsel`, `Target Sumbar`, ...). Sheet yang tidak dikenali **tidak
-  ditebak** — dilaporkan "belum dirak" (Sultan Adam, Kunyah, Nasi Saudi menunggu jawaban §12).
+  ditebak** — dilaporkan "belum dirak" (Kunyah & Nasi Saudi = data resep/HPP R&D SKU, #23 — rak resep berversi menyusul; Sultan Adam = perusahaan lama, #22).
 - Penjualan: tanggal serial Excel → tanggal, diringkas per tanggal × outlet × kanal × produk (qty, sales,
   diskon, subtotal, COGS, jumlah baris, baris berdiskon). Satu ekspor yang terpecah ke beberapa sheet (batas
   1.048.576 baris Excel) digabung. Upload yang tumpang tindih: view `sales_effective` memakai **upload terbaru**
@@ -447,14 +454,15 @@ Karena data besar dan rak adalah fondasi semua tahap, M6a dipecah dan didahuluka
 - Temuan dari workbook (ditampilkan sebagai catatan, tidak dikoreksi otomatis):
   1. **Pembulatan harga promo dipilih manual**, bukan "ke Rp500 terdekat": KS3 21.415,93 → 21.000 (terdekat
      21.500); Kalsel Milky 1 19.978 → 20.500. Selisih disimpan sebagai `rounding_delta`. → **Perlu konfirmasi
-     aturan pembulatan untuk M6c** (usulan: Finance menghitung ke Rp500 terdekat lalu Bos boleh menyesuaikan).
+     aturan pembulatan untuk M6c** → diputuskan (#21): Finance ke Rp500 terdekat, Bos boleh menyesuaikan.
   2. **Manado memakai harga promo Kalsel** (20.500/21.500/16.500/19.500/17.500) padahal HPP-nya lebih tinggi —
      Milky 3 & 5 berselisih > Rp1.000 dari hitungan.
-  3. **GRAND TOTAL Target Sumbar tidak menjumlah 3 outlet terakhir** (Payakumbuh, Simpang lambau, Tunggul Hitam):
+  3. **GRAND TOTAL target promo KKS (sheet Target Sumbar) tidak menjumlah 3 outlet terakhir** (Payakumbuh, Simpang lambau, Tunggul Hitam):
      omset target 30 hari di sheet Rp304,4 jt, jumlah 38 outlet **Rp332,0 jt**. Profit Rp97,2 jt sudah benar.
   4. Promo Sumut punya dua paket bernama "Sambal Matah 4" (isi berbeda) — disimpan dengan nomor paket.
   5. "Tanggal Mulai" di beberapa formulir sisa template (Sumbar: Feb 2025 vs PERIODE Nov 2026) — PERIODE dipakai.
-- Belum: aturan pembulatan (temuan 1) dan angka acuan target Sumbar (temuan 3) menunggu konfirmasi sebelum M6c.
+- Temuan 1 diputuskan (#21). Temuan 3 = target **promo KKS** bila rilis
+  (keputusan #18); M6c menghitung per outlet lalu menampilkan selisihnya terhadap GRAND TOTAL di sheet.
 
 ### Status M6a-3 (selesai 23 Nov 2026)
 - `bridge/readiness.py`: gerbang per wilayah dievaluasi setiap arsip berubah (berkas selesai dirak, OCR
@@ -464,7 +472,7 @@ Karena data besar dan rak adalah fondasi semua tahap, M6a dipecah dan didahuluka
   `readySince` + log + riwayat pemicu ("data cukup · wilayah"). Scout/Strategi baru berjalan di M6b.
 - **Upload ≠ kampanye**: pemicu `dataInflow` dihapus (aturan & UI). Tombol manual "Kirim ke Stage 1" untuk
   tabel stok kecil tetap ada.
-- Wilayah = yang punya daftar outlet (sheet Target). Sheet COGS saja (COGS SBA) bukan wilayah (§12).
+- Wilayah = yang punya daftar outlet (sheet Target). Sheet COGS saja (COGS SBA) bukan wilayah — SBA perusahaan lama (#22).
 - Outlet penjualan → wilayah: cocok nama dengan sheet Target (abaikan huruf besar/kecil & spasi), lalu
   penetapan Bos per area/outlet (`PUT /bridge/readiness/assign`, outlet mengalahkan area). Tidak ditebak.
 - Permintaan Data spesifik, berstatus open/done (`dataRequests`), misalnya rentang tanggal penjualan yang
@@ -510,9 +518,111 @@ Karena data besar dan rak adalah fondasi semua tahap, M6a dipecah dan didahuluka
 - **Temuan penting untuk M6c:** sebagian besar menu yang terjual **tidak punya harga/HPP dengan nama yang sama** di
   sheet COGS — mis. Sumbar 218 dari 259 menu (penjualan "Dada **Hot** TA", "… (Lv3)"; COGS "Dada TA"). Sistem tidak
   menyamakannya diam-diam: kandidat nama mirip ditampilkan (Sumbar 129 menu, mis. Dada Hot TA → Dada TA) dan
-  harus dikonfirmasi. → **Perlu keputusan:** apakah varian Hot/Level memakai HPP & harga yang sama dengan menu
-  dasarnya? Jika ya, M6c cukup memakai tabel pemetaan nama yang dikonfirmasi Bos.
+  harus dikonfirmasi.
+- **Kebutuhan HPP & harga (keputusan #20, 23 Nov 2026).** Data HPP belum ada, jadi gerbang kecukupan kini juga
+  menghitung, per wilayah, menu terjual (tanpa add-on) yang belum punya HPP dengan nama yang sama. Hasilnya:
+  syarat non-blokir "HPP & harga menu terjual (Finance)", Permintaan Data `{wilayah}:hpp`, dan daftar di
+  Pusat Data → Kecukupan (urut: dipakai Rencana Program dulu, lalu omset) dengan template
+  `GET /bridge/needs/hpp.csv?region=` (kolom Wilayah · Produk · Kategori · Porsi · Omset · Di Rencana Program ·
+  Kandidat Nama di COGS · **HPP** · **Harga Resto Inc PB1**). Template yang sudah diisi dan diunggah dikenali sebagai
+  jenis `hpp_list` dan masuk rak `price_region` (baris kosong dilewati dan tetap diminta). Data asli: **1.086 menu**
+  (Jabodetabek 318, Kalsel 208, Manado 152, Sumbar 219, Sumut 189); evaluasi ±1,2 detik.
 - Belum: data kompetitor dari API/berkas Bos (Scout baru memakai web), kampanye belum masuk Finance & antrean Bos.
 
-Uji penerimaan M6c: memasukkan data contoh harus menghasilkan **harga promo KS1–KS5 = 22.500 / 23.500 / 21.000 /
-22.000 / 41.500** dan target Sumbar 30 hari **≈ Rp304,4 jt omset / Rp97,2 jt profit**, sama dengan formulir perusahaan.
+### Status M6c (selesai 23 Nov 2026)
+- `bridge/finance.py`: Finance **mempelajari metode dari formulir promo di arsip** — potongan margin diukur dari kolom
+  "margin setelah promo" (median), lalu metode diuji ulang ke semua paket formulir. Tanpa formulir → kampanye
+  `menunggu_data` (tidak ada rumus karangan). Per kampanye (SKU = satu paket): §10.1 per item & paket, harga
+  **Rp500 terdekat** (#21), profit paket, hemat pelanggan; §10.2 target per outlet dari penjualan 30 hari terakhir
+  (÷ jumlah hari data tiap outlet) × % target wilayah, target paket, profit, total 30 hari; §10.3 budget dari sheet
+  Budget terakhir wilayah, dibanding profit 30 hari. Sumber setiap HPP/harga (sheet · baris) ikut di laporan.
+- Pagar §10.5: profit paket < profit terendah yang pernah disetujui di formulir arsip → `kembali_ke_strategi`.
+  SKU tanpa HPP/harga (nama persis) → `menunggu_data` dengan daftar yang kurang + kandidat nama; Finance menghitung
+  ulang otomatis setiap arsip berubah (mis. template HPP diunggah). Kampanye yang sudah diputuskan tidak dihitung ulang.
+- Finance berjalan otomatis setelah Strategi menyimpan rencana (agent Kalkulus terlihat bekerja).
+- **Antrean Bos per kampanye**, urut tanggal aksi terdekat: `GET /bridge/approvals`; keputusan
+  `POST /bridge/plan-campaigns/{id}/decision` {approve|revise|reject, notes, price} (Bos). Approve hanya untuk
+  `menunggu_bos`; revisi wajib catatan; harga final Bos boleh berbeda — harga Finance & final sama-sama disimpan,
+  profit & target dihitung ulang dengan harga final. `POST /bridge/plans/{id}/finance` = hitung ulang manual.
+- UI: Papan Strategi punya tab **Antrean Bos**; **Baki Persetujuan** di Ruang Bos membukanya langsung. Baris kampanye →
+  laporan Finance (metode, tabel item, harga Finance/final, profit, target per outlet, budget, sumber) + tombol
+  Setujui/Revisi/Tolak + input harga final. Kartu kampanye di rencana menampilkan status & harga. Quest Log memberi
+  tahu kampanye baru yang menunggu Bos.
+- **Uji pada data asli**: metode terbaca **potongan 30%** (52/52 item sepakat), hitung ulang **cocok 26/26 paket**,
+  profit terendah disetujui 18,9%. **Uji penerimaan** promo KKS Sumbar: Finance **22.500 / 23.500 / 21.500 / 22.000 /
+  41.500**; KS3 di formulir 21.000 = penyesuaian Bos (#21). Pada rencana uji (riwayat sintetis): 5 kampanye
+  `menunggu_bos` (mis. Jabodetabek "Dada TA + Lubis Dada TA" Rp24.500, profit 30,4%, 108 outlet target 3%, budget
+  Rp1.210.000), sisanya `menunggu_data` karena HPP varian (Hot, Rani 2, Sayap) belum ada — sesuai keputusan #20.
+  Persetujuan dengan harga Bos Rp24.000 tercatat (profit 29%, harga Finance tetap Rp24.500).
+- Perbaikan performa: hitungan kebutuhan HPP & analisis memakai koneksi SQLite baca-saja, sehingga data setahun
+  tidak mengunci UI.
+- Belum: desain banner untuk kampanye yang disetujui (M6d), cetak formulir pengajuan berformat perusahaan.
+
+### Status M6d (selesai 23 Nov 2026)
+- `bridge/design.py`. **Referensi** = gambar yang diunggah di Studio Desain (`purpose: "design"`, tanpa OCR) dengan
+  peran *contoh* atau *logo* (nama berisi "logo" → logo; Bos bisa mengubah perannya). Tanpa contoh desain →
+  Permintaan Data `*:design` (muncul bila ada kampanye yang sampai ke Bos) dan banner berstatus
+  `menunggu_referensi` — tidak ada banner tanpa referensi (§4 T7).
+- **Gaya dipelajari, bukan dikarang:** palet warna **diukur** dari piksel contoh (Pillow, deterministik); tipografi,
+  komposisi, motif, nada, dan gaya foto dibaca Hermes `vision_analyze` (opsional). Warna brand = warna jenuh
+  paling dominan, aksen = warna jenuh kedua yang kontras.
+- **Banner feed 1080×1080 dan story 1080×1920** disusun bridge sebagai SVG: logo, judul konsep, SKU, **harga promo
+  (harga final Bos bila ada)**, harga normal dicoret, hemat %, periode, jumlah outlet — semua teks dari data,
+  tidak pernah digambar AI (model gambar sering salah menulis angka). AI hanya membuat **foto/ilustrasi utama**
+  lewat Hermes `image_generate` (prompt dari gaya + produk, tanpa teks). Tanpa penyedia gambar → banner berlabel
+  "draf layout · tanpa gambar AI". Gambar AI hanya diambil dari URL http(s)/data, tidak dari path lokal.
+- Alur: dibuat otomatis saat kampanye `menunggu_bos` (Bos meninjau strategi + finance + desain bersama, §3);
+  setelah Bos menyetujui dengan harga sendiri, teks banner disusun ulang **tanpa** memanggil AI lagi. Referensi
+  berubah → gaya dipelajari ulang → banner diperbarui. Bos bisa "Buat ulang desain" (gambar AI baru).
+- **Penulisan rencana atomik** (`research.patch`): Finance, keputusan Bos, dan Desain masing-masing hanya mengubah
+  bagiannya pada salinan terbaru rencana. Tes menemukan bahwa tanpa ini keputusan Bos bisa tertimpa Desain.
+- API: `GET /bridge/design`, `PUT /bridge/sources/{id}/design-role`, `POST /bridge/design/learn`,
+  `POST /bridge/plan-campaigns/{id}/design`, `GET /bridge/design/files/{id}/{feed|story}.svg`,
+  `GET /bridge/design/refs/{id}`. Event `design.updated`. Dependensi baru: **Pillow**.
+- UI: easel Studio Desain (unggah referensi, peran, palet & gaya, semua banner), banner di laporan kartu Bos.
+- **Uji**: unit (palet, peran warna, teks SVG persis & di-escape, alur dengan Hermes tiruan: gambar AI tertanam,
+  harga Bos menyusun ulang tanpa AI baru, tanpa penyedia gambar → draf layout). Uji langsung dengan data contoh
+  tes + referensi **sintetis** (merah/kuning): palet #c01818 / #f0c018 / #ffffff, 4 kampanye → 8 banner tampil
+  di Studio Desain dan kartu Bos.
+- **Belum / perlu dari Anda:** (1) contoh desain promo & logo perusahaan asli untuk diunggah; (2) gambar AI butuh
+  penyedia gambar di Hermes (`image_generate`, mis. FAL) diaktifkan admin — konfigurasi Hermes tidak diubah;
+  (3) ekspor PNG untuk diposting (sekarang SVG) menyusul bersama publikasi.
+
+### Status M6e (selesai 23 Nov 2026)
+- `bridge/pdca.py`. Kampanye **disetujui** dievaluasi otomatis begitu periodenya lewat dan arsip memuat penjualan
+  periode kampanye **dan** periode pembanding (panjang sama, tepat sebelum promo), minimal 80% hari (standar bisa
+  diubah). Data kurang → Permintaan Data `{kampanye}:pdca` dengan rentang tanggal yang diminta. Dievaluasi saat bridge
+  menyala dan setiap arsip berubah; hasil final tidak dihitung ulang (Bos bisa "Evaluasi sekarang" = hasil sementara).
+- Ukuran §10.5 dari rak penjualan: omset wilayah (rata-rata harian semua outlet wilayah, periode vs pembanding);
+  **paket promo** diatribusikan lewat produk paket × outlet kampanye × periode × baris berdiskon (WIT tanpa kode
+  promo, §11) — paket terjual = jumlah berdiskon terkecil di antara SKU paket, omset paket = paket × harga final Bos;
+  per outlet: perubahan omset dan capaian paket vs target paket hariannya. Rak penjualan kini menyimpan
+  `promo_qty`/`promo_subtotal` (porsi & subtotal berdiskon); upload lama diperkirakan dari proporsi baris berdiskon
+  dan ditandai.
+- Standar (setting `pdcaStandard`, diubah Bos): omset wilayah naik > 0%, omset paket ≥ target, resto sakit = omset
+  turun > 5% **atau** capaian paket < 50%, profit ≥ profit terendah yang pernah disetujui. Berhasil → status
+  `selesai` + **Pola** (momen, kategori, SKU, mekanik, harga, hemat, kanal, hasil). Strategi memakai pola pada momen
+  yang sama: tujuan & SKU mengikuti pola bila produknya masih terjual, dengan alasan "Pola berhasil …".
+- Belum berhasil → **usulan perombakan** untuk kampanye berikutnya di wilayah itu yang belum berjalan:
+  `outlet_focus` (resto sakit → fokus + reaktivasi), `ganti_sku` (paket di bawah target → SKU yang sama diganti),
+  `objective` (omset wilayah turun → reaktivasi). Bos menerima → kampanye diubah, keputusan lama dihapus, dihitung
+  ulang Finance → Desain → kembali ke antrean Bos (keputusan #8); atau menolak.
+- Sosmed: ekspor insight Meta/TikTok (CSV/XLSX dengan tanggal + reach/impressions) dirak ke `social_insight` dan
+  ditampilkan per periode kampanye, bukan syarat berhasil. Konektor API Meta & TikTok tercatat "belum dikonfigurasi".
+- API: `GET /bridge/pdca`, `PUT /bridge/pdca/standard`, `POST /bridge/plan-campaigns/{id}/pdca`,
+  `POST /bridge/proposals/{id}/decision`. Event `pdca.updated`. Shutdown bridge kini menunggu pekerjaan latar
+  (riset/desain/PDCA) selesai sebelum database ditutup — sebelumnya bisa crash.
+- UI: War Room (radar) di mode bridge = **PDCA Rencana Program**: usulan perombakan (Terima/Tolak), hasil per kampanye
+  (4 syarat ✔/✖, per outlet dengan 🤒 resto sakit, sosmed), Pola, editor standar, status konektor. Tab "PDCA & Pola"
+  juga ada di Papan Strategi; kartu kampanye di Baki Persetujuan menampilkan hasil PDCA-nya.
+- **Uji**: skenario terkontrol — berhasil (pola tersimpan, 112 paket = 8/hari × 2 outlet × 7 hari, omset paket dengan
+  harga Bos), resto sakit (omset −30%, capaian 0% → usulan fokus outlet → diterima → kampanye berikutnya dihitung
+  ulang ke antrean Bos), data kurang (permintaan 15–28 Okt 2026), standar diubah, pola dipakai Strategi, insight
+  sosmed dirak. Uji langsung di UI dengan skenario yang sama (data contoh tes).
+- Belum: konektor API Meta/TikTok sungguhan (menunggu API), kode promo dari ERP (atribusi akan lebih tepat), publikasi
+  terjadwal (Tahap 8) untuk kampanye Rencana Program.
+
+Uji penerimaan M6c: memasukkan data contoh harus menghasilkan **harga promo hitungan Finance KS1–KS5 = 22.500 / 23.500 /
+21.500 / 22.000 / 41.500** (Rp500 terdekat, #21); setelah Bos menyesuaikan KS3 ke 21.000 hasilnya sama dengan formulir
+(**22.500 / 23.500 / 21.000 / 22.000 / 41.500**), dan penyesuaian itu tercatat dan target promo KKS Sumbar 30 hari (bila rilis) **≈ Rp304,4 jt omset / Rp97,2 jt profit** (dengan catatan 3 outlet
+yang tidak ikut GRAND TOTAL), sama dengan formulir perusahaan.

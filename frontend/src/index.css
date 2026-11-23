@@ -487,3 +487,49 @@ small.full { width: 100%; }
 .scout-row a { color: #93c5fd; }
 .plan-table { width: 100%; font-size: 11px; border-collapse: collapse; } .plan-table td, .plan-table th { padding: 2px 4px; border-bottom: 1px solid #1f2937; text-align: left; }
 .plan-manual { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+
+/* M6c · Finance & antrean Bos */
+.st-bos { background: #7c2d12; color: #fed7aa; }
+.queue-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.queue-row { border: 1px solid var(--line); border-radius: 8px; background: #0b0f17; }
+.queue-row.open { border-color: #e05c5c88; }
+.queue-head { width: 100%; display: grid; grid-template-columns: 96px 90px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 10px; background: none; border: 0; color: var(--ink); text-align: left; cursor: pointer; font-size: 12px; }
+.q-region { color: var(--muted); } .q-price { font: 12px var(--pixel-font); }
+.review { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.fin-report { display: flex; flex-direction: column; gap: 6px; }
+.fin-missing { border: 1px dashed #f59e0b; border-radius: 8px; padding: 6px 10px; } .fin-missing ul { margin: 2px 0; padding-left: 18px; }
+.fin-warn { color: #fca5a5; margin: 0; }
+.decide-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .decide-row label { display: flex; gap: 6px; align-items: center; }
+.decide-row input[type=number] { width: 110px; } .decide-row input:not([type]) { flex: 1; min-width: 180px; }
+.decision-note { margin: 0; color: var(--muted); }
+
+/* M6d · Studio Desain */
+.ref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.ref-card { background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ink); }
+.ref-card img { width: 100%; height: 110px; object-fit: cover; border-radius: 4px; background: #111; }
+.ref-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-card.add { align-items: center; justify-content: center; min-height: 150px; border-style: dashed; cursor: pointer; text-align: center; }
+.ref-card.add small { white-space: normal; color: var(--muted); }
+.style-box { background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 6px; }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.swatch { width: 70px; height: 44px; border-radius: 6px; display: flex; align-items: flex-end; padding: 2px 4px; border: 1px solid #ffffff22; }
+.swatch small { font-size: 9.5px; background: #000a; padding: 0 3px; border-radius: 3px; }
+.style-box dl { display: grid; grid-template-columns: 90px 1fr; gap: 2px 8px; margin: 0; } .style-box dt { color: var(--muted); }
+.banner-row { border-top: 1px solid #1f2937; padding: 6px 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.banner-row.compact { border-top: 0; }
+.banners { display: flex; gap: 8px; align-items: flex-start; }
+.banner { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 10.5px; }
+.banner img { border: 1px solid var(--line); border-radius: 6px; background: #111; }
+.banner.feed img { width: 200px; height: 200px; } .banner.story img { width: 113px; height: 200px; }
+
+/* M6e · PDCA */
+.prop-list { display: flex; flex-direction: column; gap: 6px; }
+.prop { background: #0b0f17; border: 1px solid #f59e0b88; border-radius: 8px; padding: 6px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.prop.done { border-color: var(--line); opacity: .75; }
+.pdca-card { background: #0b0f17; border: 1px solid var(--line); border-left: 3px solid #f59e0b; border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.pdca-card.ok { border-left-color: #22c55e; } .pdca-card.bad { border-left-color: #ef4444; }
+.pdca-card header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.checks { list-style: none; padding: 0; margin: 2px 0; } .checks li::before { content: '✖ '; color: #fca5a5; } .checks li.ok::before { content: '✔ '; color: var(--green); }
+.plan-table tr.sick td { color: #fca5a5; }
+.std-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; align-items: end; font-size: 11.5px; }
+.std-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }

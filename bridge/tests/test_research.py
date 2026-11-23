@@ -66,7 +66,8 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(ram["start"], date(2027, 2, 8))
 
 
-class ResearchTest(unittest.TestCase):
+class ResearchBase(unittest.TestCase):
+    """Store + shelves + readiness + research wired like the bridge (no tests here, reused by other modules)."""
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.store = Store(self.tmp / "t.db")
@@ -99,6 +100,8 @@ class ResearchTest(unittest.TestCase):
                 [("Rani 1 TA", 9007.01, 14000), ("Combo 1", 11000, 19000), ("Milky Apple", 6488.51, 8500)])
         self.ingest("S", "q3.tsv", rich_sales(days))
 
+
+class ResearchTest(ResearchBase):
     def test_not_ready_is_refused(self):
         self.ingest("W", "promo.xlsx", workbook())
         self.rd.evaluate()
@@ -201,6 +204,54 @@ class ResearchTest(unittest.TestCase):
         self.assertLessEqual(len(sc["products"]), 7)
 
 
+class HppNeedsTest(ResearchBase):
+    """Sold menu items without HPP under the same name become a downloadable list; the filled list comes back."""
+
+    def test_needs_list_and_round_trip(self):
+        self.ingest("W", "promo.xlsx", workbook())
+        self.ingest("S", "q3.tsv", rich_sales(40))
+        st = self.rd.evaluate()
+        sumbar = next(r for r in st["regions"] if r["region"] == "Sumbar")
+        self.assertEqual((sumbar["menuSold"], sumbar["menuMissingHpp"]), (4, 4))     # Saus Extra = add-on, not listed
+        hpp = next(c for c in sumbar["checks"] if c["key"] == "hpp_menu")
+        self.assertFalse(hpp["ok"] or hpp["blocking"])
+        req = next(x for x in st["requests"] if x["id"] == "Sumbar:hpp")
+        self.assertIn("4 dari 4 menu", req["text"])
+        items = self.rd.hpp_needs("Sumbar", {"Sumbar": {"Milky Apple"}})
+        self.assertEqual(items[0]["product"], "Milky Apple")                       # in the plan first
+        self.assertTrue(items[0]["inPlan"])
+        self.assertEqual([i["product"] for i in items[1:]], ["Rani 1 TA", "Combo 1", "Teh Tarik Baru"])
+
+        filled = ("Wilayah;Produk;Kategori;Porsi;Omset;Di Rencana Program;Kandidat Nama di COGS;HPP;Harga Resto Inc PB1\n"
+                  "Sumbar;Rani 1 TA;AYAM;1;1;;;9007;14000\n"
+                  "Sumbar;Combo 1;COMBO;1;1;;;11000;19000\n"
+                  "Sumbar;Milky Apple;MINUMAN;1;1;ya;;;\n")
+        self.ingest("H", "hpp.csv", filled.encode())
+        src = self.store.get_source("H")
+        self.assertEqual(src["classification"][0]["type"], "hpp_list")
+        self.assertTrue(any("1 baris" in w and "kosong" in w for w in src["warnings"]))
+        st = self.rd.evaluate()
+        sumbar = next(r for r in st["regions"] if r["region"] == "Sumbar")
+        self.assertEqual(sumbar["menuMissingHpp"], 2)
+        self.assertTrue(next(c for c in sumbar["checks"] if c["key"] == "prices")["ok"])
+        rows = self.store._conn.execute("SELECT price_ex, margin_rp FROM price_region WHERE product='Rani 1 TA' "
+                                           "AND region='Sumbar'").fetchall()
+        self.assertEqual(rows, [(12727.27, 3720.27)])
+
+    def test_candidate_is_only_a_suggestion(self):
+        self.ingest("W", "promo.xlsx", workbook())
+        with self.store._lock, self.store._conn:
+            self.store._conn.execute("INSERT INTO price_region(product, region, hpp, price_inc, source_id) "
+                                     "VALUES('Rani 1 TA', 'Sumbar', 9007, 14000, 'X')")
+        out = io.StringIO()
+        out.write(SALES_HDR)
+        out.write(f"1\t{OUTLETS[0]}\tKOTA PADANG\t46300\tPoint Of Sales\tRani 1 Hot TA (Lv3)\tAYAM\t5\t70000\t0\t0\t70000\n")
+        self.ingest("S", "x.tsv", out.getvalue().encode())
+        self.rd.evaluate()
+        it = self.rd.hpp_needs("Sumbar")
+        self.assertEqual([(i["product"], i["candidate"]) for i in it], [("Rani 1 Hot TA (Lv3)", "Rani 1 TA")])
+
+
 class ResearchApiTest(unittest.TestCase):
     def test_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,6 +263,11 @@ class ResearchApiTest(unittest.TestCase):
                 self.assertEqual(r.status_code, 409)
                 self.assertIn("tidak dikenal", r.json()["detail"])
                 self.assertEqual(client.get("/bridge/plans").json(), {"plans": [], "running": []})
+                self.assertEqual(client.get("/bridge/needs/hpp").json(), {"count": 0, "items": []})
+                csv = client.get("/bridge/needs/hpp.csv?region=Sumbar")
+                self.assertEqual(csv.status_code, 200)
+                self.assertIn("kebutuhan-hpp-sumbar.csv", csv.headers["content-disposition"])
+                self.assertTrue(csv.text.lstrip("﻿").startswith("Wilayah;Produk;"))
 
 
 if __name__ == "__main__":

@@ -25,6 +25,8 @@ OfficeEvents pushed on /bridge/ws (JSON, one per message):
     readiness.updated {readiness}      M6a-3 gate per region + Data Requests
     research.status   {region, step, running}        M6b research run progress (not persisted)
     plan.updated      {plan}           M6b new Rencana Program for a region
+    design.updated    {style}          M6d house style learned from the design references
+    pdca.updated      {pdca}           M6e standard, patterns, change proposals, connectors
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -51,6 +53,9 @@ from .intel import Intel
 from .bigdata import MAX_CHUNK, BigData, UploadError
 from .readiness import Readiness
 from .research import Research
+from .finance import Finance
+from .design import Design
+from .pdca import Pdca
 from .shelves import Shelver
 from .hermes import HermesError
 
@@ -66,7 +71,8 @@ class Bus:
         self.subs: set[asyncio.Queue] = set()
 
     async def emit(self, ev: dict[str, Any]) -> None:
-        if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated"):  # high-frequency, not worth persisting
+        if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated", "pdca.updated",
+                              "design.updated"):  # high-frequency, not worth persisting
             self.store.log_event(ev)
         for q in list(self.subs):
             if q.qsize() < 500:
@@ -100,6 +106,7 @@ class UploadIn(BaseModel):
     filename: str = Field(min_length=1, max_length=160)
     mime: str = Field("", max_length=120)
     contentBase64: str = Field(min_length=1, max_length=7_200_000)
+    purpose: Literal["data", "design"] = "data"
 
 
 class CommitIn(BaseModel):
@@ -111,6 +118,27 @@ class CommitIn(BaseModel):
 
 class ResearchIn(BaseModel):
     region: str = Field(..., min_length=1, max_length=60)
+
+
+class PlanDecision(BaseModel):
+    decision: Literal["approve", "revise", "reject"]
+    notes: str = Field("", max_length=2000)
+    price: float | None = Field(None, gt=0, le=10_000_000)
+
+
+class DesignRoleIn(BaseModel):
+    role: Literal["contoh", "logo"] | None = None
+
+
+class StandardIn(BaseModel):
+    regionUpliftPct: float | None = None
+    outletDropPct: float | None = None
+    minAchievementPct: float | None = None
+    minCoveragePct: float | None = Field(None, ge=10, le=100)
+
+
+class ProposalDecision(BaseModel):
+    accept: bool
 
 
 class AssignIn(BaseModel):
@@ -173,8 +201,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.triggers.readiness = app.state.readiness
         app.state.research = Research(store, hermes, bus.emit, app.state.readiness, settings, pipeline)
         app.state.readiness.research = app.state.research
+        app.state.finance = Finance(store, bus.emit, app.state.research, app.state.readiness)
+        app.state.research.finance = app.state.readiness.finance = app.state.finance
+        app.state.design = Design(store, hermes, bus.emit, app.state.research, settings.db_path.parent / "design",
+                                  settings, pipeline)
+        app.state.finance.design = app.state.readiness.design = app.state.sources.design = app.state.design
+        app.state.pdca = Pdca(store, bus.emit, app.state.research, app.state.readiness, app.state.finance)
+        app.state.readiness.pdca = app.state.pdca
         await asyncio.to_thread(app.state.readiness.evaluate)
         app.state.research.resume()
+        app.state.startup_pdca = asyncio.get_running_loop().create_task(app.state.readiness.refresh("startup"))
         app.state.bigdata.start()
         log.info("bridge up · db=%s · hermes=%s (enabled=%s, stages=%s, key=%s)", settings.db_path,
                  settings.hermes_url, settings.hermes_enabled, sorted(settings.hermes_stages),
@@ -184,8 +220,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.triggers.start()
         yield
         await app.state.bigdata.stop()
-        for t in app.state.research.tasks.values():
-            t.cancel()
+        # Background work runs SQLite in worker threads: let it finish (bounded) before the store closes —
+        # cancelling the asyncio task would not stop the thread and it would hit a closed connection.
+        pending = [app.state.startup_pdca, *app.state.research.tasks.values(), *app.state.design.tasks]
+        pending = [t for t in pending if not t.done()]
+        if pending:
+            _, late = await asyncio.wait(pending, timeout=30)
+            for t in late:
+                t.cancel()
+            if late:
+                await asyncio.wait(late, timeout=5)
         await app.state.triggers.stop()
         await app.state.sources.shutdown()
         await pipeline.shutdown()
@@ -276,6 +320,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "intel": app.state.intel.cached(),
             "readiness": app.state.readiness.cached(),
             "research": app.state.research.state(),
+            "design": app.state.design.state(),
+            "pdca": app.state.pdca.state(),
             "events": app.state.store.recent_events(40),
             "hermes": {"enabled": settings.hermes_enabled, "reachable": await app.state.hermes.health()},
         }
@@ -347,7 +393,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/bridge/sources/upload", status_code=201)
     async def upload_source(d: UploadIn, request: Request) -> dict[str, Any]:
         try:
-            return await S().upload(d.filename, d.mime, d.contentBase64, user(request).name)
+            return await S().upload(d.filename, d.mime, d.contentBase64, user(request).name, d.purpose)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -517,6 +563,126 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return await app.state.readiness.refresh("assign")
+
+    def plan_skus() -> dict[str, set[str]]:
+        return {p["region"]: {sk["product"] for c in p["campaigns"] for sk in c["skus"]} for p in app.state.research.plans()}
+
+    @app.get("/bridge/needs/hpp")
+    async def hpp_needs(region: str = "") -> dict[str, Any]:
+        items = app.state.readiness.hpp_needs(region or None, plan_skus())
+        return {"count": len(items), "items": items[:2000]}
+
+    @app.get("/bridge/needs/hpp.csv")
+    async def hpp_needs_csv(region: str = "") -> Response:
+        """Template to fill in later: same columns come back through the upload (sheet type 'hpp_list')."""
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["Wilayah", "Produk", "Kategori", "Porsi", "Omset", "Di Rencana Program", "Kandidat Nama di COGS",
+                    "HPP", "Harga Resto Inc PB1"])
+        for it in app.state.readiness.hpp_needs(region or None, plan_skus()):
+            w.writerow([it["region"], it["product"], it["category"] or "", it["qty"], it["sales"],
+                        "ya" if it["inPlan"] else "", it["candidate"] or "", "", ""])
+        name = f"kebutuhan-hpp-{region or 'semua'}.csv".replace(" ", "-").lower()
+        return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/bridge/design")
+    async def design_state() -> dict[str, Any]:
+        return app.state.design.state()
+
+    @app.put("/bridge/sources/{sid}/design-role")
+    async def design_role(sid: str, d: DesignRoleIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            src = app.state.design.set_role(sid, d.role)
+        except KeyError as exc:
+            raise HTTPException(404, f"sumber {sid} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.bus.emit({"type": "source.upsert", "source": public_source(src)})
+        await app.state.design.refs_changed()
+        return app.state.design.state()
+
+    @app.post("/bridge/design/learn")
+    async def design_learn(_: User = Depends(require_bos)) -> dict[str, Any]:
+        await app.state.design.refs_changed()
+        return app.state.design.state()
+
+    @app.post("/bridge/plan-campaigns/{cid}/design", status_code=202)
+    async def design_regen(cid: str, _: User = Depends(require_bos)) -> dict[str, Any]:
+        plan = next((p for p in app.state.research.plans() if any(c["id"] == cid for c in p["campaigns"])), None)
+        if not plan:
+            raise HTTPException(404, f"kampanye {cid} tidak ada di rencana aktif")
+        app.state.design.schedule(plan["id"], {cid})
+        return {"scheduled": True}
+
+    @app.get("/bridge/design/files/{cid}/{name}")
+    async def design_file(cid: str, name: str) -> FileResponse:
+        p = app.state.design.file(cid, name)
+        if not p:
+            raise HTTPException(404, "berkas desain tidak ada")
+        return FileResponse(p, media_type="image/svg+xml" if name.endswith(".svg") else "image/png",
+                            headers={"Cache-Control": "private, max-age=3600", "Content-Security-Policy": "script-src 'none'"})
+
+    @app.get("/bridge/design/refs/{sid}")
+    async def design_ref_image(sid: str) -> FileResponse:
+        p = app.state.design.ref_image(sid)
+        if not p:
+            raise HTTPException(404, "referensi desain tidak ada")
+        return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/bridge/pdca")
+    async def pdca_state() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.pdca.state)
+
+    @app.put("/bridge/pdca/standard")
+    async def pdca_standard(d: StandardIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.pdca.set_standard(d.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        st = app.state.pdca.state()
+        await app.state.bus.emit({"type": "pdca.updated", "pdca": st})
+        return st
+
+    @app.post("/bridge/plan-campaigns/{cid}/pdca")
+    async def pdca_evaluate(cid: str, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.pdca.evaluate(cid)
+        except KeyError as exc:
+            raise HTTPException(404, f"kampanye {cid} tidak ada di rencana aktif") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/bridge/proposals/{pid}/decision")
+    async def proposal_decision(pid: str, d: ProposalDecision, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.pdca.decide_proposal(pid, d.accept, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"usulan {pid} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/bridge/approvals")
+    async def approvals() -> dict[str, Any]:
+        return {"items": app.state.finance.queue(), "method": await asyncio.to_thread(app.state.finance.method)}
+
+    @app.post("/bridge/plans/{pid}/finance")
+    async def plan_finance(pid: str, _: User = Depends(require_bos)) -> dict[str, Any]:
+        p = await app.state.finance.run_plan(pid)
+        if not p:
+            raise HTTPException(404, f"rencana aktif {pid} tidak ada")
+        return p
+
+    @app.post("/bridge/plan-campaigns/{cid}/decision")
+    async def plan_decision(cid: str, d: PlanDecision, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.finance.decide(cid, d.decision, d.notes, d.price, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"kampanye {cid} tidak ada di rencana aktif") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.get("/bridge/plans")
     async def plans() -> dict[str, Any]:

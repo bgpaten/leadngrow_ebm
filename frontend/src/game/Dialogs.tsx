@@ -10,6 +10,7 @@ import { CharacterDialog } from './dialogs/Character'
 import { TriggerDialog } from './dialogs/Triggers'
 import { IntelDialog } from './dialogs/Intel'
 import { ProgramPlanDialog } from './dialogs/ProgramPlan'
+import { DesignStudioDialog } from './dialogs/DesignStudio'
 import { OFFICE_MODE } from '../services/officeClient'
 import type { CampaignDraft, ScrapeFinding, PdcaResult } from './types'
 import { cn } from '@/lib/utils'
@@ -26,7 +27,7 @@ export function Dialogs() {
         <motion.div className="dialog-backdrop"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onClick={close}>
-          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy'] : [])].includes(dialog.kind ?? '') && 'wide')}
+          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy', 'plan-queue', 'design'] : [])].includes(dialog.kind ?? '') && 'wide')}
             initial={{ scale: 0.9, y: 20, opacity: 0 }} animate={{ scale: 1, y: 0, opacity: 1 }} exit={{ scale: 0.92, y: 10, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             onClick={e => e.stopPropagation()}>
@@ -37,10 +38,12 @@ export function Dialogs() {
             {dialog.kind === 'data-log' && <DataCenterDialog initialTab="log" />}
             {dialog.kind === 'calendar' && <CalendarDialog />}
             {dialog.kind === 'strategy' && <StrategyDialog />}
+            {dialog.kind === 'design' && <DesignStudioDialog />}
+            {dialog.kind === 'plan-queue' && (OFFICE_MODE === 'bridge' ? <ProgramPlanDialog initialView="queue" /> : <ApprovalDialog campaignId={dialog.campaignId} onClose={close} />)}
             {dialog.kind === 'margin' && <MarginDialog />}
             {dialog.kind === 'intel' && <IntelDialog />}
             {dialog.kind === 'broadcast' && <BroadcastDialog />}
-            {(dialog.kind === 'radar' || dialog.kind === 'warroom') && <WarRoomDialog />}
+            {(dialog.kind === 'radar' || dialog.kind === 'warroom') && (OFFICE_MODE === 'bridge' ? <ProgramPlanDialog initialView="pdca" /> : <WarRoomDialog />)}
             {dialog.kind === 'trigger' && <TriggerDialog />}
           </motion.div>
         </motion.div>

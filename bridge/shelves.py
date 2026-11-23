@@ -58,7 +58,11 @@ CREATE TABLE IF NOT EXISTS sales_stage (source_id TEXT, date TEXT, outlet TEXT, 
   category TEXT, qty REAL, sales REAL, discount REAL, subtotal REAL, cogs REAL);
 CREATE TABLE IF NOT EXISTS sales_daily (date TEXT, outlet TEXT, area TEXT, channel TEXT, product TEXT, category TEXT,
   qty REAL, sales REAL, discount REAL, subtotal REAL, cogs REAL, lines INTEGER, promo_lines INTEGER, source_id TEXT,
+  promo_qty REAL, promo_subtotal REAL,
   PRIMARY KEY (date, outlet, channel, product, source_id));
+CREATE TABLE IF NOT EXISTS social_insight (date TEXT, platform TEXT, post TEXT, reach REAL, impressions REAL,
+  engagement REAL, clicks REAL, source_id TEXT, sheet TEXT, row_no INTEGER);
+CREATE INDEX IF NOT EXISTS ix_social_date ON social_insight(date);
 CREATE INDEX IF NOT EXISTS ix_sales_daily_do ON sales_daily(date, outlet);
 CREATE TABLE IF NOT EXISTS sales_cover (date TEXT, outlet TEXT, source_id TEXT, seq REAL, PRIMARY KEY (date, outlet, source_id));
 CREATE INDEX IF NOT EXISTS ix_sales_cover ON sales_cover(date, outlet, seq);
@@ -68,6 +72,7 @@ CREATE VIEW IF NOT EXISTS sales_effective AS
 """
 
 SHELVES: dict[str, str] = {
+    "social_insight": "Sosmed · Insight (ekspor Meta/TikTok)",
     "master_region": "Master · Wilayah",
     "master_outlet": "Master · Outlet",
     "master_product": "Master · Produk",
@@ -81,7 +86,7 @@ SHELVES: dict[str, str] = {
     "sales_daily": "Penjualan · Ringkasan harian",
 }
 PER_SOURCE = ["price_region", "recipe", "promo_form", "promo_package", "promo_target", "promo_target_summary",
-              "promo_budget", "sales_stage", "sales_daily", "sales_cover"]
+              "promo_budget", "sales_stage", "sales_daily", "sales_cover", "social_insight"]
 PB1 = 0.10
 SLASH = 0.30
 EXCEL_EPOCH = datetime(1899, 12, 30)
@@ -150,11 +155,20 @@ def find_col(cols: list[str], *cands: str) -> str | None:
 
 
 # ------------------------------------------------------------------------ classifier
+# Former companies, now merged into Evalinda Berkah Mandiri (spec §7 #22): their sheets are history, not live data.
+LEGACY_RE = re.compile(r"\bSBA\b|sultan\s*adam", re.I)
+
+
 def classify(info: dict[str, Any]) -> str:
     cols = {norm(c) for c in info.get("columns") or []}
     head = " | ".join(norm(c) for row in info.get("rawHead") or [] for c in row if c not in (None, ""))
     if {"produk", "qty", "sales"} <= cols and any(c.startswith("tanggal") or c == "date" for c in cols):
         return "sales"
+    if any(c in cols for c in ("reach", "jangkauan", "impressions", "tayangan")) and \
+            any(c.startswith(("tanggal", "date")) for c in cols):
+        return "social_insight"     # export of Meta/TikTok insights (until the API connector exists)
+    if {"wilayah", "produk", "hpp"} <= cols:
+        return "hpp_list"           # the HPP template the bridge hands out (Pusat Data → Kecukupan), filled in
     if "bahan baku" in cols and "hpp" in cols:
         return "cogs"
     if "formulir pengajuan" in head or "slashing value" in head or "harga in pb1" in head:
@@ -173,6 +187,10 @@ class Shelver:
         self.bd = bigdata
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
+            have = {r[1] for r in store._conn.execute("PRAGMA table_info(sales_daily)")}
+            for col in ("promo_qty", "promo_subtotal"):        # M6e: archives shelved before PDCA existed
+                if col not in have:
+                    store._conn.execute(f"ALTER TABLE sales_daily ADD COLUMN {col} REAL")
 
     # -- generic access for the API ---------------------------------------------------
     def summary(self) -> list[dict[str, Any]]:
@@ -234,6 +252,10 @@ class Shelver:
                     res["shelves"], w = self._promo_target(sid, key, region)
                 elif kind == "promo_budget":
                     res["shelves"], w = self._promo_budget(sid, key, region)
+                elif kind == "social_insight":
+                    res["shelves"], w = self._social(sid, key)
+                elif kind == "hpp_list":
+                    res["shelves"], w = self._hpp_list(sid, key)
                 elif kind == "sales":
                     staged, w = self._sales_stage(sid, key)
                     res["shelves"], res["staged"] = {}, staged
@@ -243,6 +265,10 @@ class Shelver:
             except Exception as exc:  # noqa: BLE001 — one odd sheet must not stop the others
                 w = [f"Sheet '{name}' gagal dirak: {exc}"]
                 res["type"] = "error"
+            if LEGACY_RE.search(name):
+                w = list(w) + [f"Sheet '{name.strip()}' berasal dari perusahaan lama (SBA / Sultan Adam, sudah tidak "
+                               "beroperasi) — disimpan sebagai arsip, tidak dipakai Finance."]
+                res["legacy"] = True
             res["warnings"] = w
             warnings += w
             results.append(res)
@@ -324,6 +350,64 @@ class Shelver:
         if tagged:
             w.append(f"{tagged} produk di sheet '{sheet}' berlabel '(SUMBAR)' padahal wilayah {region} — perlu dicek.")
         return {"recipe": len(recipe), "price_region": len(prices), "master_product": len(products)}, w
+
+    # -- Social insight export (Meta / TikTok) ------------------------------------------
+    def _social(self, sid: str, sheet: str) -> tuple[dict[str, int], list[str]]:
+        info = next(sh for sh in self.store.get_source(sid)["sheets"] if sh.get("key", sh.get("name")) == sheet)
+        cols = info["columns"]
+        c = {k: find_col(cols, *v) for k, v in {
+            "date": ("Tanggal", "Date", "Tanggal Publikasi", "Publish time"), "platform": ("Platform", "Kanal", "Channel"),
+            "post": ("Postingan", "Post", "Judul", "Caption", "Permalink"),
+            "reach": ("Reach", "Jangkauan"), "impressions": ("Impressions", "Tayangan", "Views"),
+            "engagement": ("Engagement", "Interaksi", "Keterlibatan"), "clicks": ("Clicks", "Klik", "Link clicks")}.items()}
+        rows, bad = [], 0
+        row_no = int(info["headerRow"])
+        for r in self.bd.iter_data_rows(sid, sheet):
+            row_no += 1
+            d = to_date(r.get(c["date"])) if c["date"] else None
+            if not d:
+                bad += 1
+                continue
+            rows.append((d, str(r.get(c["platform"]) or "").strip() or None, str(r.get(c["post"]) or "").strip()[:200] or None,
+                         num(r.get(c["reach"])), num(r.get(c["impressions"])), num(r.get(c["engagement"])),
+                         num(r.get(c["clicks"])), sid, sheet, row_no))
+        self._exec_many("INSERT INTO social_insight VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
+        return {"social_insight": len(rows)}, ([f"{bad} baris insight tanpa tanggal dilewati."] if bad else [])
+
+    # -- HPP list (filled-in template) -------------------------------------------------
+    def _hpp_list(self, sid: str, sheet: str) -> tuple[dict[str, int], list[str]]:
+        info = next(sh for sh in self.store.get_source(sid)["sheets"] if sh.get("key", sh.get("name")) == sheet)
+        cols = info["columns"]
+        c_reg, c_prod, c_cat, c_hpp = (find_col(cols, "Wilayah"), find_col(cols, "Produk"), find_col(cols, "Kategori"),
+                                       find_col(cols, "HPP"))
+        c_inc = find_col(cols, "Harga Resto Inc PB1") or find_col(cols, "Harga")
+        today = date.today().isoformat()
+        prices, products, empty, bad = [], set(), 0, 0
+        row_no = int(info["headerRow"])
+        for r in self.bd.iter_data_rows(sid, sheet):
+            row_no += 1
+            reg, prod = str(r.get(c_reg) or "").strip(), str(r.get(c_prod) or "").strip()
+            if not reg or not prod:
+                continue
+            hpp, inc = num(r.get(c_hpp)), num(r.get(c_inc)) if c_inc else None
+            if hpp is None:
+                empty += 1
+                continue
+            if hpp <= 0 or (inc is not None and inc <= 0):
+                bad += 1
+                continue
+            ex = round(inc / 1.1, 2) if inc else None
+            prices.append((prod, reg, hpp, ex, inc, round(ex - hpp, 2) if ex else None,
+                           round((ex - hpp) / ex * 100, 2) if ex else None, None, today, sid, sheet, row_no))
+            products.add((prod, r.get(c_cat) if c_cat else None))
+        self._exec_many("INSERT INTO price_region VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", prices)
+        self._upsert_products(sorted(products), sid)
+        w = []
+        if empty:
+            w.append(f"{empty} baris di '{sheet}' HPP-nya masih kosong — dilewati, tetap tercatat sebagai Permintaan Data.")
+        if bad:
+            w.append(f"{bad} baris di '{sheet}' berisi HPP/harga ≤ 0 — dilewati.")
+        return {"price_region": len(prices), "master_product": len(products)}, w
 
     # -- Promo form ---------------------------------------------------------------------
     def _promo_form(self, sid: str, sheet: str, region: str) -> tuple[dict[str, int], list[str]]:
@@ -586,9 +670,10 @@ class Shelver:
         try:
             conn.execute("""
                 INSERT INTO sales_daily(date, outlet, area, channel, product, category, qty, sales, discount, subtotal, cogs,
-                                        lines, promo_lines, source_id)
+                                        lines, promo_lines, source_id, promo_qty, promo_subtotal)
                 SELECT date, outlet, MAX(area), channel, product, MAX(category), SUM(qty), SUM(sales), SUM(discount),
-                       SUM(subtotal), SUM(cogs), COUNT(*), SUM(CASE WHEN discount > 0 THEN 1 ELSE 0 END), source_id
+                       SUM(subtotal), SUM(cogs), COUNT(*), SUM(CASE WHEN discount > 0 THEN 1 ELSE 0 END), source_id,
+                       SUM(CASE WHEN discount > 0 THEN qty ELSE 0 END), SUM(CASE WHEN discount > 0 THEN subtotal ELSE 0 END)
                 FROM sales_stage WHERE source_id=? GROUP BY date, outlet, channel, product""", (sid,))
             # latest upload wins for any date+outlet it covers (see the sales_effective view)
             conn.execute("INSERT OR REPLACE INTO sales_cover SELECT DISTINCT date, outlet, source_id, ? FROM sales_daily "

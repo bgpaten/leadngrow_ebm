@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ProgramPlan, Readiness,
+import type { DesignState, PdcaState, ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
@@ -68,6 +68,8 @@ export interface OfficeState {
   intel: IntelScan | null
   readiness: Readiness | null
   plans: ProgramPlan[]
+  design: DesignState | null
+  pdca: PdcaState | null
   research: Record<string, string>      // region -> current step of a running research cycle
   chats: Record<string, ChatLine[]>
   pipelineOpen: boolean
@@ -148,6 +150,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
   intel: null,
   readiness: null,
   plans: [],
+  design: null,
+  pdca: null,
   research: {},
   chats: {},
   pipelineOpen: false,
@@ -212,6 +216,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
           intel: e.intel ?? st.intel,
           readiness: e.readiness && 'regions' in e.readiness ? e.readiness as Readiness : st.readiness,
           plans: e.research?.plans ?? st.plans,
+          design: e.design ?? st.design,
+          pdca: e.pdca ?? st.pdca,
           research: e.research ? Object.fromEntries(e.research.running.map(r => [r.region, r.step])) : st.research,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
@@ -236,9 +242,32 @@ export const useOffice = create<OfficeState>((set, get) => ({
         }
         break
       }
-      case 'plan.updated':
+      case 'plan.updated': {
+        const prev = s.plans.find(p => p.id === e.plan.id)
         set(st => ({ plans: [...st.plans.filter(p => p.region !== e.plan.region), e.plan].sort((a, b) => a.region.localeCompare(b.region)) }))
-        s.addQuest({ text: `Rencana Program ${e.plan.region}: ${e.plan.campaigns.length} kampanye (${e.plan.basis.horizonMonths} bln) — menunggu Finance`, kind: 'success', roomId: 3 })
+        if (!prev) {
+          s.addQuest({ text: `Rencana Program ${e.plan.region}: ${e.plan.campaigns.length} kampanye (${e.plan.basis.horizonMonths} bln)`, kind: 'success', roomId: 3 })
+        }
+        const before = new Set((prev?.campaigns ?? []).filter(c => c.status === 'menunggu_bos').map(c => c.id))
+        const fresh = e.plan.campaigns.filter(c => c.status === 'menunggu_bos' && !before.has(c.id))
+        if (fresh.length) s.addQuest({ text: `${fresh.length} kampanye ${e.plan.region} menunggu persetujuan Bos (aksi terdekat ${fresh[0].actionDate})`, kind: 'task', roomId: 6 })
+        break
+      }
+      case 'pdca.updated': {
+        const before = new Set((s.pdca?.proposals ?? []).map(p => p.id))
+        const pats = new Set((s.pdca?.patterns ?? []).map(p => p.id))
+        set({ pdca: e.pdca })
+        if (s.pdca) {
+          e.pdca.proposals.filter(p => p.status === 'open' && !before.has(p.id))
+            .forEach(p => s.addQuest({ text: `Usulan perombakan ${p.region}: ${p.text}`, kind: 'task', roomId: 6 }))
+          e.pdca.patterns.filter(p => !pats.has(p.id))
+            .forEach(p => s.addQuest({ text: `Pola berhasil disimpan: ${p.moment} ${p.region}`, kind: 'success', roomId: 9 }))
+        }
+        break
+      }
+      case 'design.updated':
+        set(st => ({ design: { refs: st.design?.refs ?? [], needsRefs: st.design?.needsRefs ?? false, style: e.style } }))
+        officeClient_refreshDesign()
         break
       case 'research.status':
         set(st => {
@@ -352,3 +381,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
 
 export const roomForStage = (stage: number) => getRoom(stage <= 2 ? 1 : stage <= 4 ? 3 : stage === 5 ? 4 : stage === 6 ? 6 : stage === 7 ? 7 : stage === 8 ? 8 : 9)
 export const allRooms = ROOMS
+
+/** design.updated carries only the style; refetch refs lazily (avoids an import cycle with officeClient). */
+function officeClient_refreshDesign() {
+  fetch('/bridge/design').then(r => (r.ok ? r.json() : null)).then(d => { if (d) useOffice.setState({ design: d }) }).catch(() => undefined)
+}

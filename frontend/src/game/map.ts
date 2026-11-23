@@ -82,11 +82,11 @@ export const ROOMS: Room[] = [
   { id: 6, key: 'boss', name: 'RUANG BOS · APPROVAL', stage: 'Tahap 6 · Human Gate', x: 14, y: 11, w: 12, h: 7, color: '#e05c5c', glow: 'rgba(224,92,92,.2)',
     door: { x: 20, y: 11 }, stand: { x: 20, y: 15 }, interactables: [
       { kind: 'desk', x: 17, y: 12, label: 'Meja Kerja Bos', dialog: 'approval' },
-      { kind: 'inbox', x: 22, y: 12, label: 'Baki Persetujuan', dialog: 'approval' },
+      { kind: 'inbox', x: 22, y: 12, label: 'Baki Persetujuan · Rencana Program', dialog: 'plan-queue' },
     ]},
   { id: 7, key: 'design', name: 'STUDIO DESAIN', stage: 'Tahap 7 · Pembuatan Materi', x: 1, y: 14, w: 10, h: 8, color: '#c56ba8', glow: 'rgba(197,107,168,.18)',
     door: { x: 6, y: 21 }, stand: { x: 6, y: 19 }, interactables: [
-      { kind: 'easel', x: 2, y: 15, label: 'Easel / Kanvas' },
+      { kind: 'easel', x: 2, y: 15, label: 'Easel · Studio Desain', dialog: 'design' },
       { kind: 'printer', x: 7, y: 15, label: 'Printer Poster' },
     ]},
   { id: 8, key: 'broadcast', name: 'STUDIO SIARAN', stage: 'Tahap 8 · Publikasi', x: 12, y: 18, w: 11, h: 5, color: '#4ac2c2', glow: 'rgba(74,194,194,.18)',
