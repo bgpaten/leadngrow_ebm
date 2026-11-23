@@ -1,6 +1,6 @@
 import { Html } from '@react-three/drei'
 import { useOffice } from '@/game/store'
-import { DECOR, ROOMS, getRoom, type Room } from '@/game/map'
+import { DECOR, ROOMS, getRoom, propOf, type Room } from '@/game/map'
 import type { Campaign } from '@/game/types'
 import { GEO, mat, C } from './materials'
 import { gridToWorld, edgeX, edgeZ } from './world'
@@ -13,7 +13,8 @@ import { B, Cyl, LABEL_Z } from './Rooms3D'
 export function TrayStack() {
   const waiting = useOffice(s => s.campaigns.filter(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION').length)
   if (!waiting) return null
-  const [x, , z] = gridToWorld(22, 12)
+  const tray = getRoom(6).interactables.find(i => i.kind === 'inbox') ?? propOf('inbox')
+  const [x, , z] = gridToWorld(tray.x, tray.y)
   return (
     <group position={[x, 0.89, z]}>
       {Array.from({ length: Math.min(waiting, 8) }, (_, i) => (
@@ -39,8 +40,8 @@ function latest<T>(campaigns: Campaign[], pick: (c: Campaign) => T | undefined |
   return null
 }
 
-function Screen({ at, title, children }: { at: [number, number]; title: string; children: React.ReactNode }) {
-  const [x, , z] = gridToWorld(at[0], at[1], 0)
+function Screen({ at, title, children }: { at: { x: number; y: number }; title: string; children: React.ReactNode }) {
+  const [x, , z] = gridToWorld(at.x, at.y, 0)
   return (
     <Html position={[x, 2.15, z]} center zIndexRange={LABEL_Z} style={{ pointerEvents: 'none' }}>
       <div className="prop-screen"><em>{title}</em>{children}</div>
@@ -56,11 +57,11 @@ export function Captions() {
   const pdca = latest(campaigns, c => c.pdca?.overall_achievement_pct)
   return (
     <>
-      {strategy && <Screen at={[20, 3]} title="STRATEGI">{strategy.v}</Screen>}
-      {schedule && <Screen at={[25, 3]} title="JADWAL">{schedule.v.start} → {schedule.v.end}</Screen>}
-      {margin && <Screen at={[34, 3]} title="NET MARGIN">
+      {strategy && <Screen at={propOf('board')} title="STRATEGI">{strategy.v}</Screen>}
+      {schedule && <Screen at={propOf('calendar')} title="JADWAL">{schedule.v.start} → {schedule.v.end}</Screen>}
+      {margin && <Screen at={propOf('gauge')} title="NET MARGIN">
         <b className={margin.v >= 20 ? 'ok' : 'bad'}>{margin.v}%</b> · diskon {margin.c.discountPct}%</Screen>}
-      {pdca && <Screen at={[28, 15]} title="PDCA">
+      {pdca && <Screen at={propOf('radar')} title="PDCA">
         <b className={pdca.v >= 90 ? 'ok' : 'bad'}>{pdca.v}%</b>{pdca.c.pdca?.demo ? ' · demo' : ''}</Screen>}
     </>
   )

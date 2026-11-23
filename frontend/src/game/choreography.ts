@@ -1,5 +1,5 @@
 import { useOffice, AGENT_SEEDS } from './store'
-import { AGENT_FOR_STAGE, ROOM_FOR_STAGE, TRAY, WORKSPOTS, getRoom } from './map'
+import { AGENT_FOR_STAGE, ROOM_FOR_STAGE, TRAY, WORKSPOTS, getRoom, BOSS_START } from './map'
 import { enqueue, setCarrying, walkTo } from './movement'
 import type { Campaign, CampaignStatus, Point } from './types'
 
@@ -15,7 +15,7 @@ import type { Campaign, CampaignStatus, Point } from './types'
  *  - DONE                          -> Pemantau brings the PDCA report back to the archive
  */
 
-const home = (agentId: string): Point => AGENT_SEEDS.find(a => a.id === agentId)?.home ?? { x: 20, y: 16 }
+const home = (agentId: string): Point => AGENT_SEEDS.find(a => a.id === agentId)?.home ?? BOSS_START
 const dropPoint = (stage: number): Point => stage === 6 ? TRAY : getRoom(ROOM_FOR_STAGE[stage] ?? 1).stand
 
 function carry(agentId: string, to: Point) {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { useOffice } from './store'
 import { aStar } from './pathfinding'
 import { AGENT_SEEDS } from './store'
-import { ROOMS, TRAY, WORKSPOTS } from './map'
+import { ROOMS, TRAY, WORKSPOTS, BOSS_START, DECOR, isWalkable } from './map'
 import type { Campaign, SourceRecord } from './types'
 
 const campaign = (over: Partial<Campaign> = {}): Campaign => ({
@@ -63,11 +63,19 @@ describe('applyOfficeEvent', () => {
 
 describe('office layout', () => {
   it('every stand point, home, workspot and the tray is reachable from the Bos desk', () => {
-    const start = { x: 20, y: 16 }
+    const start = BOSS_START
     const targets = [TRAY, ...ROOMS.map(r => r.stand), ...AGENT_SEEDS.map(a => a.home), ...Object.values(WORKSPOTS)]
     for (const t of targets) {
       const path = aStar(start, t)
       expect(path[path.length - 1], `unreachable ${t.x},${t.y}`).toEqual(t)
     }
+  })
+
+  it('every room door opens onto walkable floor and no solid decor sits on a route point', () => {
+    for (const r of ROOMS) {
+      expect(isWalkable(r.door.x, r.door.y), `door ${r.key}`).toBe(true)
+      expect(isWalkable(r.stand.x, r.stand.y), `stand ${r.key}`).toBe(true)
+    }
+    for (const d of DECOR) if (d.kind === 'plant') expect(isWalkable(d.x, d.y)).toBe(false)
   })
 })

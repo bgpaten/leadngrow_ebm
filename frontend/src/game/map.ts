@@ -40,8 +40,8 @@ export const TILE_BY_KIND = Object.fromEntries(TILESET.map(t => [t.kind, t.id]))
 // Logical grid: 40 x 24 tiles. ONE tile = ONE world unit in the 3D scene
 // (see game3d/world.ts). This file is the single source of truth for the
 // office layout: rooms, doors, interactables, agent stand points, walkability.
-export const MAP_W = 40
-export const MAP_H = 24
+export const MAP_W = 44
+export const MAP_H = 30
 
 export interface Room {
   id: number; key: string; name: string; stage: string
@@ -161,6 +161,47 @@ export const DECOR: { kind: DecorKind; x: number; y: number; w?: number; h?: num
   { kind: 'rug', x: 3, y: 5, w: 4, h: 2, color: '#2dd4bf' },
 ]
 const isSolidDecor = (k: DecorKind) => k !== 'rug'
+
+/* ------------------------------------------------------------------ */
+/* Wider layout: rooms are authored on the original 40x24 grid above and  */
+/* then shifted apart, so the Bos room gets breathing space on all sides. */
+/* Every point inside a room (door, props, stand, desks, workspots, tray, */
+/* decor, agent homes via placed()) moves with its room.                  */
+/* ------------------------------------------------------------------ */
+const ROOM_SHIFT: Record<string, [number, number]> = {
+  archive: [0, 0], intel: [1, 0], strategy: [2, 0], finance: [3, 0],
+  boss: [3, 3], design: [0, 4], broadcast: [3, 6], warroom: [4, 4],
+}
+const ORIGINAL_RECTS = ROOMS.map(r => ({ key: r.key, x: r.x, y: r.y, w: r.w, h: r.h }))
+
+/** Map a point authored on the original grid to its place in the widened layout. */
+export function placed(p: { x: number; y: number }): { x: number; y: number } {
+  const r = ORIGINAL_RECTS.find(o => p.x >= o.x && p.x < o.x + o.w && p.y >= o.y && p.y < o.y + o.h)
+  const [dx, dy] = r ? ROOM_SHIFT[r.key] ?? [0, 0] : [0, 0]
+  return { x: p.x + dx, y: p.y + dy }
+}
+
+function movePoint(p: { x: number; y: number }) { const q = placed(p); p.x = q.x; p.y = q.y }
+for (const w of WORKSTATIONS) movePoint(w)
+for (const k of Object.keys(WORKSPOTS)) movePoint(WORKSPOTS[k])
+movePoint(TRAY)
+for (const d of DECOR) movePoint(d)
+for (const r of ROOMS) {
+  const [dx, dy] = ROOM_SHIFT[r.key] ?? [0, 0]
+  r.x += dx; r.y += dy
+  r.door = { x: r.door.x + dx, y: r.door.y + dy }
+  r.stand = { x: r.stand.x + dx, y: r.stand.y + dy }
+  r.interactables = r.interactables.map(it => ({ ...it, x: it.x + dx, y: it.y + dy }))
+}
+
+/** First interactable of a kind (used by 3D captions / tray so nothing is hard-coded). */
+export function propOf(kind: TileKind): { x: number; y: number } {
+  for (const r of ROOMS) for (const it of r.interactables) if (it.kind === kind) return { x: it.x, y: it.y }
+  return { x: 0, y: 0 }
+}
+
+/** Where the Bos avatar starts: in front of the desk in the Bos room. */
+export const BOSS_START = placed({ x: 20, y: 16 })
 
 export function getRoom(id: number): Room { return ROOMS.find(r => r.id === id) ?? ROOMS[0] }
 

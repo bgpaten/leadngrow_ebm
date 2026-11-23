@@ -4,7 +4,7 @@ import type {
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth,
 } from './types'
-import { ROOMS, getRoom } from './map'
+import { ROOMS, getRoom, placed, BOSS_START } from './map'
 
 interface AgentSeed {
   id: string; name: string; role: string; stage: number; home: Point; glyph: string; color: string
@@ -12,14 +12,14 @@ interface AgentSeed {
 
 // 8 agents (the 9th character is the boss avatar, handled separately).
 export const AGENT_SEEDS: AgentSeed[] = [
-  { id: 'data', name: 'Data', role: 'Data Collector', stage: 1, home: { x: 5, y: 6 }, glyph: '📄', color: '#5aa9e6' },
-  { id: 'scout', name: 'Scout', role: 'Market Scout', stage: 2, home: { x: 14, y: 6 }, glyph: '🔭', color: '#3aa7a0' },
-  { id: 'strategi', name: 'Strategi', role: 'Strategist', stage: 3, home: { x: 22, y: 6 }, glyph: '📋', color: '#8b6bd6' },
-  { id: 'kalender', name: 'Kalender', role: 'Planner', stage: 4, home: { x: 25, y: 6 }, glyph: '📅', color: '#c96f4a' },
-  { id: 'kalkulus', name: 'Kalkulus', role: 'Finance Analyst', stage: 5, home: { x: 34, y: 6 }, glyph: '🧮', color: '#d9a441' },
-  { id: 'desainer', name: 'Desainer', role: 'Designer', stage: 7, home: { x: 6, y: 18 }, glyph: '🎨', color: '#c56ba8' },
-  { id: 'poster', name: 'Poster', role: 'Publisher', stage: 8, home: { x: 20, y: 21 }, glyph: '📣', color: '#4ac2c2' },
-  { id: 'pemantau', name: 'Pemantau', role: 'PDCA Monitor', stage: 9, home: { x: 33, y: 18 }, glyph: '📡', color: '#4ac26a' },
+  { id: 'data', name: 'Data', role: 'Data Collector', stage: 1, home: placed({ x: 5, y: 6 }), glyph: '📄', color: '#5aa9e6' },
+  { id: 'scout', name: 'Scout', role: 'Market Scout', stage: 2, home: placed({ x: 14, y: 6 }), glyph: '🔭', color: '#3aa7a0' },
+  { id: 'strategi', name: 'Strategi', role: 'Strategist', stage: 3, home: placed({ x: 22, y: 6 }), glyph: '📋', color: '#8b6bd6' },
+  { id: 'kalender', name: 'Kalender', role: 'Planner', stage: 4, home: placed({ x: 25, y: 6 }), glyph: '📅', color: '#c96f4a' },
+  { id: 'kalkulus', name: 'Kalkulus', role: 'Finance Analyst', stage: 5, home: placed({ x: 34, y: 6 }), glyph: '🧮', color: '#d9a441' },
+  { id: 'desainer', name: 'Desainer', role: 'Designer', stage: 7, home: placed({ x: 6, y: 18 }), glyph: '🎨', color: '#c56ba8' },
+  { id: 'poster', name: 'Poster', role: 'Publisher', stage: 8, home: placed({ x: 20, y: 21 }), glyph: '📣', color: '#4ac2c2' },
+  { id: 'pemantau', name: 'Pemantau', role: 'PDCA Monitor', stage: 9, home: placed({ x: 33, y: 18 }), glyph: '📡', color: '#4ac26a' },
 ]
 
 function makeAgents(): Agent[] {
@@ -123,7 +123,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
   ],
   terminal: [{ id: 't0', time: now(), text: 'Office client siap · menunggu event', tone: 'ok' }],
   dialog: { kind: null },
-  boss: { x: 20, y: 16 },
+  boss: { ...BOSS_START },
   bossPath: [],
   speed: 1,
   playing: true,
@@ -306,7 +306,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
   },
   reset: () => set({
     agents: makeAgents(), campaigns: [], simRunning: false, dialog: { kind: null },
-    boss: { x: 20, y: 16 }, bossPath: [], quests: [], terminal: [], clockMinutes: 8 * 60 + 30,
+    boss: { ...BOSS_START }, bossPath: [], quests: [], terminal: [], clockMinutes: 8 * 60 + 30,
   }),
 }))
 
