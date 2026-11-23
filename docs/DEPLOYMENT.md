@@ -340,7 +340,7 @@ server {
     root /var/www/leadngrow;
     index index.html;
 
-    # upload berkas dikirim sebagai JSON base64 (maks 5 MB berkas ≈ 7 MB body)
+    # tabel besar diunggah per potongan 5 MB; dokumen/gambar sebagai JSON base64 (maks 5 MB ≈ 7 MB body)
     client_max_body_size 8m;
 
     add_header X-Content-Type-Options nosniff always;
@@ -536,7 +536,8 @@ Data bridge tersimpan di volume `bridge-data`. Backup dengan
 | `HERMES_STAGES` | `3` | Tahap yang memakai Hermes (`2,3` = tambah ringkasan Tahap 2) |
 | `HERMES_TIMEOUT` | `150` | Detik per run Hermes |
 | `STAGE_DELAY` | `2.5` | Jeda antar tahap (agar animasi kurir terlihat) |
-| `BRIDGE_DB` | `bridge/data/leadngrow.db` | Lokasi SQLite |
+| `BRIDGE_DB` | `bridge/data/leadngrow.db` | Lokasi SQLite (mode WAL) |
+| `BIG_UPLOAD_MAX_MB` | `1024` | Batas ukuran satu berkas tabel yang diunggah bertahap |
 | `SCHEDULER` | `1` | Pemicu waktu + polling API |
 | `BOS_ACCESS_CODE` / `STAFF_ACCESS_CODE` | kosong | Keduanya kosong = login mati (hanya untuk dev lokal) |
 | `COOKIE_SECURE` | `0` | `1` di balik HTTPS |

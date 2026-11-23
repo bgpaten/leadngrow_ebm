@@ -1,26 +1,29 @@
 import { useEffect, useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
-import type { Objective, ScheduleType, SourceRecord } from '../types'
+import type { Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
 import { cn } from '@/lib/utils'
 
 /**
  * PRD §4.1 — Pusat Pengelolaan Data & API (opened from the Arsip Data room).
- * TAB 1 Integrasi API & Webhook · TAB 2 Upload Berkas Multi-Format · TAB 3 Data Stream Log.
+ * TAB 1 Integrasi API & Webhook · TAB 2 Upload Berkas Multi-Format · TAB 3 Data Stream Log · TAB 4 Rak Arsip (M6a-2) · TAB 5 Kecukupan data per wilayah + Permintaan Data (M6a-3).
  */
 
-const ACCEPT = '.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.docx,.txt'
+const ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.docx,.txt'
 const fmtTime = (t?: number) => (t ? new Date(t * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—')
 const LED: Record<SourceRecord['status'], string> = {
   connected: 'green', parsed: 'green', committed: 'green', untested: 'amber', needs_ocr: 'amber', extracting: 'amber', error: 'red',
+  queued: 'amber', parsing: 'amber', paused: 'amber', cancelled: 'red', duplicate: 'amber',
 }
 const STATUS_LABEL: Record<SourceRecord['status'], string> = {
   connected: 'Aktif', parsed: 'Terparsing', committed: 'Terkirim ke Tahap 1', untested: 'Belum diuji',
-  needs_ocr: 'Perlu OCR', extracting: 'OCR berjalan…', error: 'Terputus',
+  needs_ocr: 'Perlu OCR', extracting: 'OCR berjalan…', error: 'Gagal',
+  queued: 'Antre parsing', parsing: 'Parsing…', paused: 'Dijeda', cancelled: 'Dibatalkan', duplicate: 'Duplikat',
 }
 
-export function DataCenterDialog({ initialTab }: { initialTab: 'api' | 'file' | 'log' }) {
-  const [tab, setTab] = useState<'api' | 'file' | 'log'>(initialTab)
+type DcTab = 'api' | 'file' | 'log' | 'rak' | 'ready'
+export function DataCenterDialog({ initialTab }: { initialTab: DcTab }) {
+  const [tab, setTab] = useState<DcTab>(initialTab)
   return (
     <div className="dialog-body">
       <h2 className="dialog-title"><span>🗄️</span> PUSAT DATA & API · Tahap 1</h2>
@@ -28,11 +31,15 @@ export function DataCenterDialog({ initialTab }: { initialTab: 'api' | 'file' | 
         <button className={cn(tab === 'api' && 'active')} onClick={() => setTab('api')}>1 · Integrasi API</button>
         <button className={cn(tab === 'file' && 'active')} onClick={() => setTab('file')}>2 · Upload Berkas</button>
         <button className={cn(tab === 'log' && 'active')} onClick={() => setTab('log')}>3 · Data Stream Log</button>
+        <button className={cn(tab === 'rak' && 'active')} onClick={() => setTab('rak')}>4 · Rak Arsip</button>
+        <ReadyTabButton active={tab === 'ready'} onClick={() => setTab('ready')} />
       </div>
       {OFFICE_MODE === 'mock' && <p className="mock-note">Mode mock: hasil koneksi & parsing adalah contoh. Jalankan bridge untuk data sungguhan.</p>}
       {tab === 'api' && <ApiTab />}
       {tab === 'file' && <UploadTab />}
       {tab === 'log' && <StreamLog />}
+      {tab === 'rak' && <ShelvesTab />}
+      {tab === 'ready' && <ReadinessTab />}
     </div>
   )
 }
@@ -109,6 +116,7 @@ function ApiTab() {
 /* --------------------------------------------------------------- Upload */
 function UploadTab() {
   const files = useOffice(s => s.sources.filter(x => x.type === 'file').slice().reverse())
+  const uploads = useOffice(s => Object.values(s.uploads))
   const pending = useOffice(s => s.pendingUpload)
   const addQuest = useOffice(s => s.addQuest)
   const [over, setOver] = useState(false)
@@ -138,7 +146,19 @@ function UploadTab() {
         {busy ? '⏳ Hermes Parser bekerja…' : '📄 Klik atau drop berkas di sini — atau langsung ke lantai kantor 3D'}
         <input type="file" accept={ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void handle(f); e.target.value = '' }} />
       </label>
-      <div className="format-hint">Spreadsheet .xlsx .csv · PDF · gambar .jpg .png .webp · dokumen .docx .txt (maks 5 MB)</div>
+      <div className="format-hint">Tabel .csv .xlsx .tsv .txt hingga 1 GB (diunggah bertahap, bisa dilanjutkan) · PDF / gambar / .docx maks 5 MB</div>
+      {uploads.map(u => (
+        <div key={u.id} className="parse-card">
+          <div className="flex items-center gap-2"><b>{u.name}</b>
+            <span className={cn('badge', u.status === 'error' || u.status === 'cancelled' ? 'badge-error' : 'badge-warning')}>
+              {u.status === 'finishing' ? 'Memverifikasi…' : u.status === 'error' ? 'Terhenti' : u.status === 'cancelled' ? 'Dibatalkan' : 'Mengunggah'}</span>
+            {u.status === 'uploading' && <button className="pixel-btn small push-right" onClick={() => void officeClient.cancelUpload(u.id)}>Batal</button>}
+            {(u.status === 'error' || u.status === 'cancelled') && <button className="pixel-btn small push-right" onClick={() => void officeClient.cancelUpload(u.id)}>Tutup</button>}
+          </div>
+          <Progress done={u.sent} total={u.total} label={`${mb(u.sent)} / ${mb(u.total)}`} />
+          {u.error && <small className={u.status === 'uploading' ? 'muted' : 'text-red-400'}>{u.error}</small>}
+        </div>
+      ))}
       {error && <p className="text-red-400">⚠ {error}</p>}
       {files.map(s => (
         <div key={s.id} className="parse-card">
@@ -149,20 +169,274 @@ function UploadTab() {
             <button className="pixel-btn small push-right" aria-label={`Hapus ${s.name}`}
               onClick={() => officeClient.deleteSource(s.id).catch(e => setError((e as Error).message))}>✕</button>
           </div>
-          {s.kind === 'table' && <>
+          {s.kind === 'table' && s.big && s.schemaAccuracy == null && s.status === 'parsed' && <>
+            <p className="muted">{(s.rows ?? 0).toLocaleString('id-ID')} baris tersimpan · {s.columns?.length ?? 0} kolom</p>
+            <div className="mapping-row">{(s.columns ?? []).map(c => <span key={c} className="map-chip">{c}</span>)}</div>
+            <details><summary>Pratinjau 3 baris</summary>
+              <pre className="json-preview">{JSON.stringify((s.preview ?? []).slice(0, 3), null, 2)}</pre></details>
+          </>}
+          {s.kind === 'table' && s.schemaAccuracy != null && <>
             <p className="muted">{s.rows} baris · {s.itemCount} item siap dihitung · akurasi skema {s.schemaAccuracy}%</p>
             <MappingView s={s} />
             <details><summary>Pratinjau JSON terstruktur</summary>
               <pre className="json-preview">{JSON.stringify((s.preview ?? []).slice(0, 3), null, 2)}</pre></details>
           </>}
           {s.kind === 'text' && <pre className="json-preview">{String((s.preview ?? [''])[0]).slice(0, 400)}</pre>}
+          {s.big && <IngestStatus s={s} />}
+          {s.classification && s.classification.length > 0 && <ClassificationView s={s} />}
+          {!s.classification && s.sheets && s.sheets.length > 1 && s.status === 'parsed' && (
+            <details><summary>{s.sheets.length} sheet</summary>
+              <div className="sheet-list">{s.sheets.map(sh => <span key={sh.name} className="map-chip">{sh.name} · {sh.rows.toLocaleString('id-ID')} baris</span>)}</div>
+            </details>
+          )}
           {s.ocr && <span className="badge badge-success">OCR Hermes</span>}
           {s.note && <p className="muted">{s.note}</p>}
           {s.status === 'extracting' && <p className="muted">⏳ Agent Data meminta Hermes membaca berkas (vision/OCR)… bisa 30–90 detik.</p>}
           {s.status === 'needs_ocr' && <OcrButton id={s.id} />}
-          <SendToStage1 s={s} />
+          {!(s.big && s.schemaAccuracy == null) && !['queued', 'parsing', 'paused', 'cancelled', 'duplicate', 'error'].includes(s.status) && <SendToStage1 s={s} />}
         </div>
       ))}
+    </div>
+  )
+}
+
+const KIND_LABEL: Record<SheetClassification['type'], string> = {
+  sales: 'Laporan penjualan', cogs: 'COGS · resep & harga', promo_form: 'Formulir promo', promo_target: 'Target outlet',
+  promo_budget: 'Budget media', unknown: 'Belum dirak', error: 'Gagal dirak',
+}
+
+/** How each sheet of an upload was recognised and which shelves it filled (M6a-2). */
+function ClassificationView({ s }: { s: SourceRecord }) {
+  const cls = s.classification ?? []
+  const warnings = s.warnings ?? []
+  const filed = Object.values(s.shelfSummary ?? {}).reduce((a, n) => a + n, 0)
+  return (
+    <details open={warnings.length > 0 && warnings.length <= 4}>
+      <summary>Dirapikan ke rak · {cls.length} sheet · {filed.toLocaleString('id-ID')} entri{warnings.length ? ` · ${warnings.length} catatan` : ''}</summary>
+      <div className="sheet-list">
+        {cls.map(c => (
+          <span key={c.sheet} className={cn('map-chip', c.type === 'unknown' || c.type === 'error' ? 'bad' : 'ok')}
+            title={Object.entries(c.shelves).map(([k, n]) => `${k}: ${n}`).join(', ') || 'tidak ada entri'}>
+            {c.sheet.trim()} · {KIND_LABEL[c.type]}{c.region ? ` · ${c.region}` : ''}
+            {c.coverage ? ` · ${c.coverage.dateFrom} → ${c.coverage.dateTo} (${c.coverage.days} hari, ${c.coverage.outlets} outlet)` : ''}
+          </span>
+        ))}
+      </div>
+      {warnings.length > 0 && <ul className="shelf-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+    </details>
+  )
+}
+
+/* --------------------------------------------------- Kecukupan data (M6a-3) */
+function ReadyTabButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+  const open = useOffice(s => (s.readiness?.requests ?? []).filter(r => r.status === 'open').length)
+  return <button className={cn(active && 'active')} onClick={onClick}>5 · Kecukupan{open ? ` (${open})` : ''}</button>
+}
+
+const fmtDay = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+
+function PlanLink({ region }: { region: string }) {
+  const plan = useOffice(s => s.plans.find(p => p.region === region))
+  const step = useOffice(s => s.research[region])
+  const setDialog = useOffice(s => s.setDialog)
+  return (
+    <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy' })}>
+      {step ? `⏳ Riset: ${step}` : plan ? `📋 Rencana Program · ${plan.campaigns.length} kampanye →` : '📋 Papan Strategi →'}
+    </button>
+  )
+}
+
+function RegionCard({ r }: { r: RegionReadiness }) {
+  return (
+    <div className={cn('ready-card', r.ready && 'ok')}>
+      <header>
+        <b>{r.region}</b>
+        <span className={cn('badge', r.ready ? 'badge-success' : 'badge-warning')}>{r.ready ? `Siap · horizon ${r.horizonMonths} bln` : 'Belum cukup'}</span>
+      </header>
+      {r.checks.map(c => (
+        <div key={c.key} className={cn('ready-check', !c.blocking && 'soft')}>
+          <span>{c.ok ? '✅' : c.blocking ? '❌' : '⏳'}</span>
+          <span className="lbl">{c.label}{c.blocking ? '' : ' (nanti)'}</span>
+          <span className="det">{c.detail}</span>
+        </div>
+      ))}
+      {!r.ready && r.salesDays > 0 && <Progress done={r.salesDays} total={90} label={`${r.salesDays} / 90 hari penjualan`} />}
+      {r.ready && <PlanLink region={r.region} />}
+      {r.targetPct != null && <small className="muted">Target promo {r.targetPct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}% · pembagi {r.daysDivisor ?? '—'} hari</small>}
+    </div>
+  )
+}
+
+function ReadinessTab() {
+  const rd = useOffice(s => s.readiness)
+  const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [pick, setPick] = useState<Record<string, string>>({})
+  if (OFFICE_MODE !== 'bridge') return <p className="muted">Kecukupan data dihitung bridge dari rak arsip.</p>
+  if (!rd || !rd.regions) return <p className="muted">Belum ada evaluasi — unggah workbook promo (COGS/Target) dan laporan penjualan.</p>
+  const open = rd.requests.filter(r => r.status === 'open')
+  const done = rd.requests.filter(r => r.status === 'done')
+  const regions = rd.regions.map(r => r.region)
+  const byArea = rd.unassigned.outlets.reduce<Record<string, string[]>>((a, o) => {
+    (a[o.area ?? '(tanpa area)'] ??= []).push(o.outlet); return a
+  }, {})
+  const run = (fn: () => Promise<unknown>) => { setBusy(true); setError(''); fn().catch(e => setError((e as Error).message)).finally(() => setBusy(false)) }
+
+  return (
+    <div className="tab-pane">
+      <div className="flex items-center gap-2">
+        <p className="muted" style={{ margin: 0 }}>Siklus riset per wilayah mulai otomatis bila data master lengkap <b>dan</b> penjualan ≥ 3 bulan
+          ({rd.minDays} hari). Upload tidak lagi langsung membuat kampanye.</p>
+        <button className="pixel-btn small push-right" disabled={busy} onClick={() => run(officeClient.refreshReadiness)}>↻ Cek ulang</button>
+      </div>
+      <small className="muted">Dievaluasi {fmtTime(rd.evaluatedAt)} · penjualan di arsip: {fmtDay(rd.salesFrom)} – {fmtDay(rd.salesTo)}</small>
+      {error && <p className="text-red-400">⚠ {error}</p>}
+
+      <h4 className="section-title">Permintaan Data ({open.length})</h4>
+      {open.length === 0 ? <p className="muted">Tidak ada — semua wilayah yang dikenal sudah cukup datanya.</p> : (
+        <ul className="req-list">{open.map(r => <li key={r.id}>{r.text}</li>)}</ul>
+      )}
+      {done.length > 0 && (
+        <details><summary>{done.length} permintaan sudah terpenuhi</summary>
+          <ul className="req-list">{done.map(r => <li key={r.id} className="done">{r.text} <small>· {fmtTime(r.doneAt ?? undefined)}</small></li>)}</ul>
+        </details>
+      )}
+
+      {rd.regions.length === 0
+        ? <p className="muted">Belum ada wilayah — wilayah dikenali dari sheet Target (daftar outlet per wilayah).</p>
+        : <div className="ready-grid">{rd.regions.map(r => <RegionCard key={r.region} r={r} />)}</div>}
+
+      {rd.unassigned.count > 0 && (
+        <>
+          <h4 className="section-title">Outlet penjualan tanpa wilayah ({rd.unassigned.count})</h4>
+          <p className="muted">Outlet ini ada di laporan penjualan tetapi tidak ada di sheet Target mana pun, jadi belum dihitung ke wilayah
+            mana pun. Sistem tidak menebak — tetapkan wilayahnya per area.</p>
+          {Object.entries(byArea).map(([area, outlets]) => (
+            <div key={area} className="assign-row">
+              <div><b>{area}</b> <small>· {outlets.length} outlet: {outlets.slice(0, 4).join(', ')}{outlets.length > 4 ? '…' : ''}</small></div>
+              <select className="pixel-input" value={pick[area] ?? ''} disabled={!isBos}
+                onChange={e => setPick({ ...pick, [area]: e.target.value })}>
+                <option value="">— wilayah —</option>
+                {regions.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+              <button className="pixel-btn small" disabled={!isBos || busy || !pick[area] || area === '(tanpa area)'}
+                onClick={() => run(() => officeClient.assignRegion(pick[area], { areas: [area] }))}>Tetapkan</button>
+            </div>
+          ))}
+          {!isBos && <small className="muted">Hanya Bos yang bisa menetapkan wilayah.</small>}
+        </>
+      )}
+      {Object.keys(rd.assignments.areas).length > 0 && (
+        <details><summary>Penetapan wilayah per area ({Object.keys(rd.assignments.areas).length})</summary>
+          {Object.entries(rd.assignments.areas).map(([area, region]) => (
+            <div key={area} className="assign-row">
+              <div><b>{area}</b> → {region}</div><span />
+              <button className="pixel-btn small" disabled={!isBos || busy}
+                onClick={() => run(() => officeClient.assignRegion('', { areas: [area] }))}>Lepas</button>
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- Rak Arsip */
+const HIDDEN_COLS = new Set(['source_id', 'sheet', 'row_no', 'promo_id', 'updated_at'])
+const PAGE = 50
+
+function cellText(col: string, v: unknown): string {
+  if (v == null) return '—'
+  if (col === 'items' || col === 'approvers' || col === 'media') {
+    try {
+      const arr = JSON.parse(String(v)) as unknown[]
+      return arr.map(x => (typeof x === 'string' ? x : (x as { name?: string }).name ?? '')).filter(Boolean).join(', ')
+    } catch { return String(v) }
+  }
+  if (typeof v === 'number') {
+    if (col.endsWith('_pct')) return `${v.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`
+    return v.toLocaleString('id-ID', { maximumFractionDigits: Math.abs(v) < 10 ? 2 : 0 })
+  }
+  return String(v)
+}
+
+function ShelvesTab() {
+  const sources = useOffice(s => s.sources)
+  const stamp = sources.map(s => `${s.id}:${s.shelvedAt ?? ''}`).join('|')
+  const [shelves, setShelves] = useState<ShelfInfo[]>([])
+  const [open, setOpen] = useState('')
+  const [page, setPage] = useState<ShelfPage | null>(null)
+  const [q, setQ] = useState('')
+  const [region, setRegion] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    officeClient.getShelves().then(setShelves).catch(e => setError((e as Error).message))
+  }, [stamp])
+  useEffect(() => {
+    if (!open) { setPage(null); return }
+    const t = setTimeout(() => {
+      officeClient.getShelf(open, { limit: PAGE, offset, q, region }).then(setPage).catch(e => setError((e as Error).message))
+    }, 200)
+    return () => clearTimeout(t)
+  }, [open, offset, q, region, stamp])
+
+  if (OFFICE_MODE !== 'bridge') return <p className="muted">Rak arsip terisi otomatis dari berkas yang diunggah ke bridge.</p>
+  const groups = ['Master', 'Promo', 'Penjualan']
+  const cols = (page?.columns ?? []).filter(c => !HIDDEN_COLS.has(c))
+  return (
+    <div className="tab-pane">
+      <p className="muted">Setiap berkas dikenali per sheet lalu dirapikan ke rak berlabel, lengkap dengan asal (sheet · baris).
+        Sheet yang belum dikenali tidak ditebak — dilaporkan di kartu berkas.</p>
+      {error && <p className="text-red-400">⚠ {error}</p>}
+      {groups.map(g => (
+        <div key={g} className="shelf-group">
+          <h4>{g}</h4>
+          <div className="shelf-grid">
+            {shelves.filter(s => s.label.startsWith(g)).map(s => (
+              <button key={s.name} className={cn('shelf-card', open === s.name && 'active', !s.rows && 'empty')}
+                onClick={() => { setOpen(open === s.name ? '' : s.name); setOffset(0); setQ(''); setRegion('') }}>
+                <span>{s.label.split(' · ')[1]}</span>
+                <b>{s.rows.toLocaleString('id-ID')}</b>
+                {s.dateFrom && <small>{s.dateFrom} → {s.dateTo} · {s.days} hari · {s.outlets} outlet</small>}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {open && page && (
+        <div className="shelf-browser">
+          <div className="flex items-center gap-2">
+            <b>{page.label}</b>
+            <span className="muted">{page.total.toLocaleString('id-ID')} entri</span>
+            <input className="pixel-input push-right" style={{ width: 180 }} placeholder="Cari…" value={q} onChange={e => { setQ(e.target.value); setOffset(0) }} />
+            {page.columns.includes('region') && (
+              <input className="pixel-input" style={{ width: 110 }} placeholder="Wilayah" value={region}
+                onChange={e => { setRegion(e.target.value); setOffset(0) }} />
+            )}
+          </div>
+          <div className="shelf-table-wrap">
+            <table className="shelf-table">
+              <thead><tr>{cols.map(c => <th key={c}>{c}</th>)}{page.columns.includes('sheet') && <th>asal</th>}</tr></thead>
+              <tbody>
+                {page.rows.map((r, i) => (
+                  <tr key={i}>
+                    {cols.map(c => <td key={c} title={String(r[c] ?? '')}>{cellText(c, r[c])}</td>)}
+                    {page.columns.includes('sheet') && <td className="muted">{String(r.sheet ?? '').trim()}{r.row_no ? ` · b${String(r.row_no)}` : ''}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center gap-2">
+            <button className="pixel-btn small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>‹</button>
+            <span className="muted">{page.total ? offset + 1 : 0}–{Math.min(offset + PAGE, page.total)} dari {page.total.toLocaleString('id-ID')}</span>
+            <button className="pixel-btn small" disabled={offset + PAGE >= page.total} onClick={() => setOffset(offset + PAGE)}>›</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -176,6 +450,39 @@ function OcrButton({ id }: { id: string }) {
   }
   return <span><button className="pixel-btn small" disabled={busy} onClick={go}>{busy ? '⏳ OCR…' : '🔎 Ekstrak dengan Hermes (OCR)'}</button>
     {error && <small className="text-red-400"> ⚠ {error}</small>}</span>
+}
+
+const mb = (b: number) => `${(b / 1024 / 1024).toFixed(1)} MB`
+const fmtEta = (sec: number | null | undefined) => sec == null ? '' : sec < 60 ? `${sec} dtk` : `${Math.round(sec / 60)} mnt`
+
+function Progress({ done, total, label }: { done: number; total: number; label: string }) {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+  return (
+    <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <i style={{ width: `${pct}%` }} /><span>{pct}% · {label}</span>
+    </div>
+  )
+}
+
+/** Background parse progress + pause / resume / cancel for big files. */
+function IngestStatus({ s }: { s: SourceRecord }) {
+  const [busy, setBusy] = useState(false)
+  const p = s.progress
+  const act = async (a: 'pause' | 'resume' | 'cancel') => { setBusy(true); try { await officeClient.ingestControl(s.id, a) } finally { setBusy(false) } }
+  if (s.status === 'duplicate') return <p className="muted">{s.note}</p>
+  if (!p || !['queued', 'parsing', 'paused', 'error'].includes(s.status)) return null
+  return (
+    <div className="ingest">
+      <Progress done={p.bytesDone} total={p.bytesTotal} label={`${p.rowsDone.toLocaleString('id-ID')} baris${p.rate ? ` · ${p.rate.toLocaleString('id-ID')} baris/dtk` : ''}${s.status === 'parsing' && p.etaSec ? ` · sisa ±${fmtEta(p.etaSec)}` : ''}`} />
+      <div className="flex gap-2">
+        {s.status === 'parsing' && <button className="pixel-btn small" disabled={busy} onClick={() => act('pause')}>⏸ Jeda</button>}
+        {(s.status === 'paused' || s.status === 'error') && <button className="pixel-btn small" disabled={busy} onClick={() => act('resume')}>▶ Lanjut</button>}
+        {s.status !== 'error' && <button className="pixel-btn small" disabled={busy} onClick={() => act('cancel')}>✕ Batalkan</button>}
+        {s.status === 'queued' && <small className="muted">menunggu giliran — berkas diproses satu per satu di latar belakang</small>}
+      </div>
+      {s.status === 'error' && <small className="text-red-400">{s.lastError}</small>}
+    </div>
+  )
 }
 
 /** Which source column became which item field — the "smart header" result. */

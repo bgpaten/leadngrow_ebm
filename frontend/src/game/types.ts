@@ -124,6 +124,7 @@ export interface SourceRecord {
   type: 'api' | 'file'
   name: string
   status: 'untested' | 'connected' | 'error' | 'parsed' | 'needs_ocr' | 'extracting' | 'committed'
+    | 'queued' | 'parsing' | 'paused' | 'cancelled' | 'duplicate'
   uploadedBy: string
   createdAt: number
   lastSync?: number
@@ -135,15 +136,84 @@ export interface SourceRecord {
   mock?: boolean
   ocr?: boolean
   webhookSecret?: string
+  /** Big-file ingestion (chunked upload + background parse) */
+  big?: boolean
+  progress?: IngestProgress
+  sheets?: { name: string; rows: number; columns: string[] }[]
+  duplicateOf?: string
+  /** M6a-2: how each sheet was recognised and filed onto the archive shelves */
+  classification?: SheetClassification[]
+  shelfSummary?: Record<string, number>
+  warnings?: string[]
+  shelvedAt?: number
 }
+export type SheetKind = 'sales' | 'cogs' | 'promo_form' | 'promo_target' | 'promo_budget' | 'unknown' | 'error'
+export interface SheetClassification {
+  sheet: string; type: SheetKind; region: string | null; shelves: Record<string, number>; warnings: string[]
+  coverage?: { dateFrom: string; dateTo: string; days: number; outlets: number; products: number }
+}
+/** One labelled archive shelf ("rak") */
+export interface ShelfInfo { name: string; label: string; rows: number; dateFrom?: string; dateTo?: string; outlets?: number; days?: number }
+export interface ShelfPage { shelf: string; label: string; columns: string[]; total: number; rows: Record<string, unknown>[] }
+export interface IngestProgress { bytesDone: number; bytesTotal: number; rowsDone: number; rowsBad: number; rate: number; etaSec: number | null }
+/** Client-side state of a file being uploaded in chunks */
+export interface LocalUpload { id: string; name: string; sent: number; total: number; status: 'uploading' | 'finishing' | 'error' | 'cancelled'; error?: string }
 
 export interface TriggerRules {
-  dataInflow: { enabled: boolean; discountPct: number; objective: Objective }
   inventory: { enabled: boolean; minDaysIdle: number; minStock: number; discountPct: number; objective: Objective }
   time: { enabled: boolean; dayOfMonth: number; hour: number; minute: number; discountPct: number; objective: Objective; label: string }
   polling: { enabled: boolean }
 }
-export interface TriggerLogEntry { kind: 'data' | 'inventory' | 'time'; label: string; campaignId?: string | null; detail?: string; at: number }
+export interface TriggerLogEntry { kind: 'data' | 'inventory' | 'time' | 'readiness'; label: string; campaignId?: string | null; detail?: string; at: number }
+/** M6b research cycle: Scout per produk + Rencana Program per wilayah */
+export type PlanObjective = 'acquisition' | 'bonding' | 'reactivation'
+export interface CompetitorFinding { competitor: string; item: string; price: number | null; promo: string | null; url: string; date: string; source?: string; product?: string }
+export interface PlanSku {
+  product: string; category: string | null; role: string; hasPrice: boolean; priceCandidate: string | null; priceInc: number | null; hpp: number | null
+  evidence: { qty: number; sales: number; share: number; trendPct: number | null; outlets: number }
+}
+export interface PlanCampaign {
+  id: string; planId: string; region: string; name: string; hook: string; objective: PlanObjective
+  moment: string; momentKind: string; estimate: boolean; actionDate: string; endDate: string
+  skus: PlanSku[]; outlets: { mode: 'all' | 'focus'; count: number; list: string[] }; channels: string[]
+  rationale: string[]; competitors: CompetitorFinding[]; status: string; source: 'template' | 'hermes'
+}
+export interface ProgramPlan {
+  id: string; region: string; status: 'active' | 'superseded'; createdAt: number; trigger: 'auto' | 'manual'; stale: boolean
+  basis: { salesFrom: string | null; salesTo: string | null; salesDays: number; horizonMonths: number; outlets: number; products: number; menu: number; priced: number; candidates: number }
+  window: { start: string; end: string }
+  insights: {
+    totalSales: number; avgDaily: number; trend30Pct: number | null
+    weekday: { day: string; idx: number }[]; bestDay: { day: string; idx: number } | null; worstDay: { day: string; idx: number } | null
+    monthly: { month: string; sales: number; days: number; avgDaily: number }[]
+    season: { low: number[]; high: number[]; index: Record<string, number> } | null
+    channels: { channel: string; share: number; online: boolean }[]
+    outletsDeclining: { outlet: string; sales: number; trendPct: number | null }[]
+    pools: { top: string[]; new: string[]; declining: string[]; slow: string[] }
+  }
+  topProducts: { product: string; category: string | null; qty: number; sales: number; share: number; trendPct: number | null; hasPrice: boolean; priceCandidate: string | null }[]
+  scout: { source: string; note: string; products: { product: string; why: string; category: string | null; avgPrice: number; cached: boolean; findings: CompetitorFinding[] }[] }
+  runningPromos: { id: string; title: string; start: string; end: string }[]
+  skipped: { moment: string; date: string; reason: string }[]
+  notes: string[]
+  campaigns: PlanCampaign[]
+}
+export interface ResearchState { plans: ProgramPlan[]; running: { region: string; step: string; trigger: string; startedAt: number }[] }
+/** M6a-3 readiness gate per region */
+export interface ReadinessCheck { key: 'outlets' | 'prices' | 'hpp' | 'sales' | 'promo_calc'; label: string; ok: boolean; blocking: boolean; detail: string }
+export interface RegionReadiness {
+  region: string; ready: boolean; checks: ReadinessCheck[]; salesDays: number; salesFrom: string | null; salesTo: string | null
+  months: number; horizonMonths: number; outlets: number; salesOutlets: number; targetPct: number | null; daysDivisor: number | null
+  readySince: number | null
+}
+export interface DataRequest { id: string; region: string | null; kind: 'outlets' | 'cogs' | 'sales' | 'assign'; text: string; status: 'open' | 'done'; createdAt: number; doneAt: number | null; missingDays?: number }
+export interface Readiness {
+  evaluatedAt: number; minDays: number; salesFrom: string | null; salesTo: string | null
+  regions: RegionReadiness[]
+  unassigned: { count: number; days: number; areas: string[]; outlets: { outlet: string; area: string | null; days: number }[] }
+  assignments: { areas: Record<string, string>; outlets: Record<string, string> }
+  requests: DataRequest[]
+}
 export interface IntelFinding { source: string; title: string; detail: string; url?: string; date?: string }
 export interface IntelScan { at: number; query: string; summary: string; findings: IntelFinding[]; source: string; fromCache?: boolean }
 
@@ -155,9 +225,13 @@ export interface ApprovalCard {
   targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
 }
 export type OfficeEvent =
-  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null }
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState }
+  | { type: 'readiness.updated'; readiness: Readiness }
+  | { type: 'plan.updated'; plan: ProgramPlan }
+  | { type: 'research.status'; region: string; step: string | null; running: boolean }
   | { type: 'source.upsert'; source: SourceRecord }
   | { type: 'source.deleted'; sourceId: string }
+  | { type: 'source.progress'; sourceId: string; status: SourceRecord['status']; progress: IngestProgress }
   | { type: 'data.ingested'; source: string }
   | { type: 'trigger.fired'; trigger: string; kind?: TriggerLogEntry['kind']; campaignId?: string | null; detail?: string }
   | { type: 'triggers.updated'; rules: TriggerRules }
@@ -196,7 +270,7 @@ export interface DialogState {
       | 'strategy' | 'margin' | 'intel' | 'broadcast' | 'radar' | 'trigger' | null
   agentId?: string
   campaignId?: string
-  tab?: 'api' | 'file' | 'log'
+  tab?: 'api' | 'file' | 'log' | 'rak' | 'ready'
 }
 
 /** Payload untuk membuat kampanye baru dari hasil input data / tool. */

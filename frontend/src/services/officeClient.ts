@@ -1,6 +1,6 @@
 import { useOffice } from '@/game/store'
 import { runSimulation, resolveApproval, startCampaignFromInput } from '@/game/simulation'
-import type { BridgeHealth, CampaignDraft, IntelScan, Objective, OfficeEvent, ScheduleType, Session, SourceRecord, TriggerRules } from '@/game/types'
+import type { BridgeHealth, CampaignDraft, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
 import { hermesClient, onHermesEvent } from './hermesClient'
 
 /**
@@ -57,6 +57,88 @@ function connectBridge(): () => void {
   }
   open()
   return () => { stopped = true; clearTimeout(timer); ws?.close() }
+}
+
+
+// ------------------------------------------------------------ chunked upload (M6a-1)
+const BIG_TABLE = /\.(csv|tsv|txt|xlsx|xlsm)$/i
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const cancelled = new Set<string>()
+
+async function sha256Hex(buf: ArrayBuffer): Promise<string | null> {
+  try {
+    if (!crypto?.subtle) return null // not a secure context (plain http on an IP): skip per-chunk checksum
+    const d = await crypto.subtle.digest('SHA-256', buf)
+    return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('')
+  } catch { return null }
+}
+
+function setUpload(u: LocalUpload | null, id: string) {
+  useOffice.setState(s => {
+    const uploads = { ...s.uploads }
+    if (u) uploads[id] = u; else delete uploads[id]
+    return { uploads }
+  })
+}
+
+/**
+ * Upload a big CSV/XLSX in 5 MB chunks. Each chunk is retried with backoff; the session id is kept in
+ * localStorage so re-selecting the same file (even after a page reload) resumes instead of restarting.
+ */
+async function uploadChunked(file: File): Promise<SourceRecord> {
+  const key = `lng-upload:${file.name}:${file.size}:${file.lastModified}`
+  type Session = { id: string; chunkSize: number; totalChunks: number; received: number[]; status: string }
+  let up: Session | null = null
+  try {
+    const saved = localStorage.getItem(key)
+    if (saved) {
+      const r = await fetch(`/bridge/uploads/${encodeURIComponent(saved)}`)
+      if (r.ok) { const d = await r.json() as Session; if (d.status === 'uploading') up = d }
+    }
+  } catch { /* storage unavailable: just start fresh */ }
+  if (!up) {
+    up = await post<Session>('/bridge/uploads', { filename: file.name, size: file.size, mime: file.type })
+    try { localStorage.setItem(key, up.id) } catch { /* ignore */ }
+  }
+  const s = up
+  const done = new Set(s.received)
+  let sent = [...done].reduce((a, n) => a + Math.min(s.chunkSize, file.size - n * s.chunkSize), 0)
+  setUpload({ id: s.id, name: file.name, sent, total: file.size, status: 'uploading' }, s.id)
+  try {
+    for (let n = 0; n < s.totalChunks; n++) {
+      if (cancelled.has(s.id)) throw new Error('dibatalkan')
+      if (done.has(n)) continue
+      const buf = await file.slice(n * s.chunkSize, Math.min(file.size, (n + 1) * s.chunkSize)).arrayBuffer()
+      const sum = await sha256Hex(buf)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const r = await fetch(`/bridge/uploads/${encodeURIComponent(s.id)}/chunks/${n}`, {
+            method: 'PUT', body: buf, headers: sum ? { 'X-Chunk-Sha256': sum } : {},
+          })
+          if (r.status === 401) markLoggedOut()
+          if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.detail ?? `HTTP ${r.status}`)
+          break
+        } catch (err) {
+          if (attempt >= 5 || cancelled.has(s.id)) throw err
+          setUpload({ id: s.id, name: file.name, sent, total: file.size, status: 'uploading', error: `koneksi bermasalah — mencoba lagi (${attempt + 1}/5)` }, s.id)
+          await sleep(1000 * 2 ** attempt)
+        }
+      }
+      sent += buf.byteLength
+      setUpload({ id: s.id, name: file.name, sent, total: file.size, status: 'uploading' }, s.id)
+    }
+    setUpload({ id: s.id, name: file.name, sent: file.size, total: file.size, status: 'finishing' }, s.id)
+    const src = await post<SourceRecord>(`/bridge/uploads/${encodeURIComponent(s.id)}/complete`, {})
+    try { localStorage.removeItem(key) } catch { /* ignore */ }
+    setUpload(null, s.id)
+    useOffice.getState().applyOfficeEvent({ type: 'source.upsert', source: src })
+    return src
+  } catch (err) {
+    const msg = (err as Error).message
+    setUpload({ id: s.id, name: file.name, sent, total: file.size, status: cancelled.has(s.id) ? 'cancelled' : 'error',
+      error: cancelled.has(s.id) ? 'dibatalkan' : `${msg} — pilih berkas yang sama lagi untuk melanjutkan` }, s.id)
+    throw err
+  }
 }
 
 function markLoggedOut() {
@@ -140,8 +222,54 @@ export const officeClient = {
       columns: ['sku', 'stock', 'unit_cost', 'price'], note: 'hasil mock — jalankan bridge untuk koneksi sungguhan' })
   },
 
+  // ------------------------------------------------ M6b research cycle
+  async getPlans(): Promise<ResearchState | null> {
+    if (OFFICE_MODE !== 'bridge') return null
+    const res = await fetch('/bridge/plans')
+    if (!res.ok) throw new Error(`rencana program: HTTP ${res.status}`)
+    const r = await res.json() as ResearchState
+    useOffice.setState({ plans: r.plans, research: Object.fromEntries(r.running.map(x => [x.region, x.step])) })
+    return r
+  },
+
+  async runResearch(region: string): Promise<{ started: boolean }> {
+    return post<{ started: boolean }>('/bridge/research/run', { region })
+  },
+
+  // ------------------------------------------------ M6a-3 readiness gate
+  async refreshReadiness(): Promise<Readiness | null> {
+    if (OFFICE_MODE !== 'bridge') return null
+    const r = await post<Readiness>('/bridge/readiness/refresh', {})
+    useOffice.setState({ readiness: r })
+    return r
+  },
+
+  async assignRegion(region: string, target: { areas?: string[]; outlets?: string[] }): Promise<Readiness> {
+    const r = await post<Readiness>('/bridge/readiness/assign', { region, areas: target.areas ?? [], outlets: target.outlets ?? [] }, 'PUT')
+    useOffice.setState({ readiness: r })
+    return r
+  },
+
+  // ------------------------------------------------- M6a-2 archive shelves
+  async getShelves(): Promise<ShelfInfo[]> {
+    if (OFFICE_MODE !== 'bridge') return []
+    const r = await fetch('/bridge/shelves')
+    if (!r.ok) throw new Error(`rak arsip: HTTP ${r.status}`)
+    return (await r.json() as { shelves: ShelfInfo[] }).shelves
+  },
+
+  async getShelf(name: string, opts: { limit?: number; offset?: number; q?: string; region?: string } = {}): Promise<ShelfPage> {
+    const qs = new URLSearchParams()
+    Object.entries(opts).forEach(([k, v]) => { if (v !== undefined && v !== '') qs.set(k, String(v)) })
+    const r = await fetch(`/bridge/shelves/${encodeURIComponent(name)}?${qs}`)
+    if (!r.ok) throw new Error(`rak ${name}: HTTP ${r.status}`)
+    return r.json() as Promise<ShelfPage>
+  },
+
   async uploadFile(file: File): Promise<SourceRecord> {
     if (OFFICE_MODE === 'bridge') {
+      if (BIG_TABLE.test(file.name)) return uploadChunked(file)
+      if (file.size > 5 * 1024 * 1024) throw new Error('dokumen/gambar maksimal 5 MB (tabel besar: pakai CSV/XLSX)')
       const contentBase64 = await fileToBase64(file)
       return post('/bridge/sources/upload', { filename: file.name, mime: file.type, contentBase64 })
     }
@@ -159,6 +287,17 @@ export const officeClient = {
     mockUpsert({ ...src, status: 'committed' })
     await startCampaignFromInput({ title: draft.title || src.name, objective: draft.objective, scheduleType: draft.scheduleType,
       discountPct: draft.discountPct, dataSources: [src.name] })
+  },
+
+  async cancelUpload(uploadId: string): Promise<void> {
+    cancelled.add(uploadId)
+    if (OFFICE_MODE === 'bridge') await post(`/bridge/uploads/${encodeURIComponent(uploadId)}`, null, 'DELETE').catch(() => undefined)
+    setUpload(null, uploadId)
+  },
+
+  async ingestControl(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<void> {
+    const src = await post<SourceRecord>(`/bridge/sources/${encodeURIComponent(id)}/ingest/${action}`, {})
+    useOffice.getState().applyOfficeEvent({ type: 'source.upsert', source: src })
   },
 
   async deleteSource(id: string): Promise<void> {

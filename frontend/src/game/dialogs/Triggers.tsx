@@ -30,11 +30,10 @@ export function TriggerDialog() {
       {OFFICE_MODE === 'mock' && <p className="mock-note">Mode mock: aturan hanya bisa diubah lewat bridge. Tombol "Picu" membuat kampanye simulasi.</p>}
       {!draft ? <p className="muted">Memuat aturan dari bridge…</p> : (
         <div className="trigger-grid">
-          <Rule title="📥 Data masuk (data-inflow)" on={draft.dataInflow.enabled} toggle={v => set('dataInflow', { enabled: v })}
-            desc="Berkas tabel (atau hasil OCR) yang punya kolom stok & HPP langsung dikirim ke Tahap 1.">
-            <Num label="Diskon" suffix="%" v={draft.dataInflow.discountPct} on={v => set('dataInflow', { discountPct: v })} />
-            <Obj v={draft.dataInflow.objective} on={v => set('dataInflow', { objective: v })} />
-          </Rule>
+          <div className="trigger-note">
+            <b>📥 Data masuk</b> tidak lagi membuat kampanye. Setiap berkas baru dirapikan ke rak arsip lalu
+            <b> kecukupan data per wilayah</b> dicek ulang (Pusat Data → Kecukupan); kekurangannya menjadi Permintaan Data.
+          </div>
           <Rule title="📦 Stok mengendap (inventory)" on={draft.inventory.enabled} toggle={v => set('inventory', { enabled: v })}
             desc="Setiap ingest API (polling/webhook/test): SKU yang lama tak terjual DAN stoknya besar → kampanye clearance khusus SKU itu, maks 1×/sumber/hari.">
             <Num label="Idle ≥" suffix="hari" v={draft.inventory.minDaysIdle} on={v => set('inventory', { minDaysIdle: v })} />

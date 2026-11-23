@@ -1,7 +1,7 @@
 """Trigger engine (PRD §6.1) + API polling scheduler.
 
-Three triggers start campaigns without anyone touching the board:
-  - data-inflow : a tabular upload (or an OCR'd document) with usable items is sent to Stage 1 automatically
+Two triggers start campaigns without anyone touching the board (M6a-3: an upload no longer does — new data
+re-evaluates the readiness gate instead, see readiness.py):
   - inventory   : after every API ingest (polling/webhook/manual test), slow-moving items past the
                   threshold (days idle AND stock) open a clearance campaign for exactly those items
   - time        : on day N of the month at HH:MM WIB (default: the 20th = 5 days before payday)
@@ -29,7 +29,6 @@ WIB = timezone(timedelta(hours=7))  # Indonesia has no DST; avoids needing tzdat
 POLL_SECONDS = {"hourly": 3600, "daily": 86400}
 
 DEFAULT_RULES: dict[str, Any] = {
-    "dataInflow": {"enabled": True, "discountPct": 25, "objective": "reactivation"},
     "inventory": {"enabled": True, "minDaysIdle": 45, "minStock": 100, "discountPct": 20, "objective": "reactivation"},
     "time": {"enabled": True, "dayOfMonth": 20, "hour": 9, "minute": 0, "discountPct": 15,
              "objective": "acquisition", "label": "Kampanye gajian (H-5)"},
@@ -43,7 +42,8 @@ class Triggers:
         self.pipeline = pipeline
         self.emit = emit
         self.now = now or (lambda: datetime.now(WIB))
-        self.sources: Any = None  # set by app (circular: Sources needs Triggers for auto-commit)
+        self.sources: Any = None  # set by app
+        self.readiness: Any = None  # set by app (M6a-3)
         self._task: asyncio.Task | None = None
 
     # ------------------------------------------------------------ rules
@@ -67,7 +67,7 @@ class Triggers:
         t = cur["time"]
         if not (1 <= int(t["dayOfMonth"]) <= 28 and 0 <= int(t["hour"]) <= 23 and 0 <= int(t["minute"]) <= 59):
             raise ValueError("jadwal waktu tidak valid (tanggal 1–28, jam 0–23, menit 0–59)")
-        for k in ("dataInflow", "inventory", "time"):
+        for k in ("inventory", "time"):
             if not 0 <= float(cur[k]["discountPct"]) <= 100:
                 raise ValueError(f"{k}.discountPct harus 0–100")
         self.store.set_setting("triggerRules", cur)
@@ -92,17 +92,16 @@ class Triggers:
         return True
 
     # --------------------------------------------------------- triggers
-    async def on_upload_ready(self, src: dict[str, Any]) -> dict[str, Any] | None:
-        """data-inflow: called after a file becomes tabular (direct parse or OCR)."""
-        rule = self.rules()["dataInflow"]
-        if not rule["enabled"] or not src.get("items") or src.get("status") == "committed":
+    async def on_data_changed(self, src: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """M6a-3: the archive changed (file parsed & shelved, OCR done, source deleted). Upload never creates a
+        campaign any more (spec §5) — the readiness gate is re-evaluated and Data Requests are updated."""
+        if not self.readiness:
             return None
-        campaign = await self.sources.commit(src["id"], {
-            "title": src["name"].rsplit(".", 1)[0], "objective": rule["objective"],
-            "scheduleType": "incidental", "discountPct": rule["discountPct"],
-        })
-        await self._record("data", f"data-inflow · {src['name']}", campaign["id"], f"{len(src['items'])} item")
-        return campaign
+        try:
+            return await self.readiness.refresh(f"data {src['name']}" if src else "data")
+        except Exception:  # noqa: BLE001 — never let the gate break an upload
+            log.exception("readiness refresh failed")
+            return None
 
     async def on_api_ingest(self, src: dict[str, Any], force: bool = False) -> dict[str, Any] | None:
         """inventory: slow-moving items past the threshold -> clearance campaign for just those items."""

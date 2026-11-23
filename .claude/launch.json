@@ -27,6 +27,48 @@
         "8090"
       ],
       "port": 8090
+    },
+    {
+      "name": "bridge-test",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "--app-dir",
+        ".",
+        "bridge.app:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8095"
+      ],
+      "port": 8095,
+      "autoPort": false,
+      "env": {
+        "BRIDGE_DB": "bridge/data/test-m6a1.db",
+        "SCHEDULER": "0",
+        "HERMES_ENABLED": "0"
+      }
+    },
+    {
+      "name": "frontend-test",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5180",
+        "--strictPort"
+      ],
+      "port": 5180,
+      "autoPort": false,
+      "env": {
+        "BRIDGE_URL": "http://127.0.0.1:8095",
+        "VITE_OFFICE_MODE": "bridge"
+      }
     }
   ]
 }

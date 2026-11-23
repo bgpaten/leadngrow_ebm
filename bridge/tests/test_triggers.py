@@ -56,21 +56,19 @@ class ApiTriggerTest(unittest.TestCase):
         self.cm.__exit__(None, None, None)
         self.tmp.cleanup()
 
-    def test_upload_auto_sends_to_stage1(self) -> None:
+    def test_upload_never_creates_a_campaign(self) -> None:
+        """M6a-3: data in -> readiness gate re-evaluated, no campaign (spec §5)."""
         csv = b"SKU,Stok,HPP,Harga\nA1,50,8000,15000\n"
         self.client.post("/bridge/sources/upload", json={"filename": "auto.csv", "contentBase64": b64(csv)})
-        snap = wait_for(self.client, lambda s: s["campaigns"])
-        c = snap["campaigns"][0]
-        self.assertEqual(c["dataSources"], ["Upload auto.csv"])
-        self.assertFalse(c["itemsAreSample"])
-        self.assertEqual(snap["triggers"]["history"][0]["kind"], "data")
-
-    def test_data_inflow_can_be_disabled(self) -> None:
-        r = self.client.put("/bridge/triggers", json={"rules": {"dataInflow": {"enabled": False}}})
-        self.assertFalse(r.json()["rules"]["dataInflow"]["enabled"])
-        self.client.post("/bridge/sources/upload", json={"filename": "x.csv", "contentBase64": b64(b"SKU,Stok,HPP\nA,5,100\n")})
+        snap = wait_for(self.client, lambda s: s["readiness"].get("evaluatedAt", 0) > 0)
         time.sleep(0.2)
-        self.assertEqual(self.client.get("/bridge/snapshot").json()["campaigns"], [])
+        snap = self.client.get("/bridge/snapshot").json()
+        self.assertEqual(snap["campaigns"], [])
+        self.assertNotIn("dataInflow", snap["triggers"]["rules"])
+
+    def test_data_inflow_rule_is_gone(self) -> None:
+        r = self.client.put("/bridge/triggers", json={"rules": {"dataInflow": {"enabled": False}}})
+        self.assertEqual(r.status_code, 422)
 
     def test_rule_validation(self) -> None:
         self.assertEqual(self.client.put("/bridge/triggers", json={"rules": {"time": {"dayOfMonth": 31}}}).status_code, 422)

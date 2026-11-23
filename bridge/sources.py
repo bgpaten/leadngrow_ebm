@@ -35,6 +35,8 @@ def public_source(src: dict[str, Any]) -> dict[str, Any]:
     if src.get("type") == "api":
         out["tokenMasked"] = "••••••••" if src.get("token") else "tanpa token"
     out["itemCount"] = len(src.get("items") or [])
+    if src.get("sheets"):  # keep the payload small: positional head rows / column indexes stay server-side
+        out["sheets"] = [{k: v for k, v in sh.items() if k not in ("rawHead", "colIdx")} for sh in src["sheets"]]
     return out
 
 
@@ -45,6 +47,7 @@ class Sources:
         self.emit = emit
         self.upload_dir = upload_dir or Path("uploads")
         self.triggers: Any = None  # set by app
+        self.shelver: Any = None  # set by app (M6a-2)
         self._jobs: set[asyncio.Task] = set()
 
     def _background(self, coro) -> None:
@@ -165,7 +168,7 @@ class Sources:
                 return pub
         pub = await self._save(src)
         if res["status"] == "parsed" and res["kind"] == "table" and self.triggers:
-            self._background(self.triggers.on_upload_ready(src))
+            self._background(self.triggers.on_data_changed(src))
         return pub
 
     async def _extract_then_trigger(self, sid: str) -> None:
@@ -175,8 +178,8 @@ class Sources:
             log.warning("extract %s: %s", sid, exc)
             return
         src = self.store.get_source(sid)
-        if src and src.get("items") and self.triggers:
-            await self.triggers.on_upload_ready(src)
+        if src and self.triggers:
+            await self.triggers.on_data_changed(src)
 
     async def extract(self, sid: str) -> dict[str, Any]:
         """Vision & Document OCR (PRD §5.3) through Hermes: image -> vision_analyze, PDF/DOCX -> its file tools."""
@@ -243,9 +246,25 @@ class Sources:
         return campaign
 
     async def delete(self, sid: str) -> None:
-        self._get(sid)
+        src = self._get(sid)
         self.store.delete_source(sid)
+
+        def purge() -> None:  # millions of rows: run off the event loop, in slices so other requests interleave
+            while True:
+                with self.store._lock, self.store._conn:
+                    self.store._conn.execute("CREATE TABLE IF NOT EXISTS source_rows (source_id TEXT, sheet TEXT, row_no INTEGER, data TEXT)")
+                    cur = self.store._conn.execute(
+                        "DELETE FROM source_rows WHERE rowid IN (SELECT rowid FROM source_rows WHERE source_id=? LIMIT 20000)", (sid,))
+                if cur.rowcount < 20000:
+                    break
+            if self.shelver:
+                self.shelver.purge(sid)
+            if src.get("path"):
+                Path(src["path"]).unlink(missing_ok=True)
+        await asyncio.to_thread(purge)
         await self.emit({"type": "source.deleted", "sourceId": sid})
+        if self.triggers:
+            await self.triggers.on_data_changed(None)
 
     def _get(self, sid: str, kind: str | None = None) -> dict[str, Any]:
         src = self.store.get_source(sid)

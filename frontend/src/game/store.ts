@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import type {
+import type { ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
-  OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth,
+  OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
 } from './types'
 import { ROOMS, getRoom, placed, BOSS_START } from './map'
 
@@ -61,9 +61,14 @@ export interface OfficeState {
   health: BridgeHealth | null
   /** Data Center sources (API endpoints + uploads), mirrored from the bridge. */
   sources: SourceRecord[]
+  /** Files currently being uploaded from this browser */
+  uploads: Record<string, LocalUpload>
   triggerRules: TriggerRules | null
   triggerHistory: TriggerLogEntry[]
   intel: IntelScan | null
+  readiness: Readiness | null
+  plans: ProgramPlan[]
+  research: Record<string, string>      // region -> current step of a running research cycle
   chats: Record<string, ChatLine[]>
   pipelineOpen: boolean
   /** File dropped onto the 3D scene, picked up by the Data Center upload tab. */
@@ -137,9 +142,13 @@ export const useOffice = create<OfficeState>((set, get) => ({
   session: { checked: false, authEnabled: false, user: null },
   health: null,
   sources: [],
+  uploads: {},
   triggerRules: null,
   triggerHistory: [],
   intel: null,
+  readiness: null,
+  plans: [],
+  research: {},
   chats: {},
   pipelineOpen: false,
   pendingUpload: null,
@@ -201,6 +210,9 @@ export const useOffice = create<OfficeState>((set, get) => ({
           triggerRules: e.triggers?.rules ?? st.triggerRules,
           triggerHistory: e.triggers?.history ?? st.triggerHistory,
           intel: e.intel ?? st.intel,
+          readiness: e.readiness && 'regions' in e.readiness ? e.readiness as Readiness : st.readiness,
+          plans: e.research?.plans ?? st.plans,
+          research: e.research ? Object.fromEntries(e.research.running.map(r => [r.region, r.step])) : st.research,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
             return live ? { ...a, state: live.state, currentCampaignId: live.campaignId, tool: live.tool } : a
@@ -211,6 +223,31 @@ export const useOffice = create<OfficeState>((set, get) => ({
         s.addTerminal(`bridge snapshot · ${e.campaigns.length} kampanye`, 'ok')
         break
       }
+      case 'readiness.updated': {
+        const prev = s.readiness
+        const wasOpen = new Set((prev?.requests ?? []).filter(r => r.status === 'open').map(r => r.id))
+        const wasReady = new Set((prev?.regions ?? []).filter(r => r.ready).map(r => r.region))
+        set({ readiness: e.readiness })
+        if (prev) {
+          e.readiness.requests.filter(r => r.status === 'open' && !wasOpen.has(r.id))
+            .forEach(r => s.addQuest({ text: `Permintaan data · ${r.text}`, kind: 'task', roomId: 1 }))
+          e.readiness.regions.filter(r => r.ready && !wasReady.has(r.region))
+            .forEach(r => s.addQuest({ text: `Data ${r.region} cukup — siklus riset siap (horizon ${r.horizonMonths} bln)`, kind: 'success', roomId: 1 }))
+        }
+        break
+      }
+      case 'plan.updated':
+        set(st => ({ plans: [...st.plans.filter(p => p.region !== e.plan.region), e.plan].sort((a, b) => a.region.localeCompare(b.region)) }))
+        s.addQuest({ text: `Rencana Program ${e.plan.region}: ${e.plan.campaigns.length} kampanye (${e.plan.basis.horizonMonths} bln) — menunggu Finance`, kind: 'success', roomId: 3 })
+        break
+      case 'research.status':
+        set(st => {
+          const research = { ...st.research }
+          if (e.running && e.step) research[e.region] = e.step
+          else delete research[e.region]
+          return { research }
+        })
+        break
       case 'campaign.upsert':
         set(st => {
           const i = st.campaigns.findIndex(c => c.id === e.campaign.id)
@@ -263,6 +300,9 @@ export const useOffice = create<OfficeState>((set, get) => ({
           if (i >= 0) sources[i] = e.source; else sources.push(e.source)
           return { sources }
         })
+        break
+      case 'source.progress':
+        set(st => ({ sources: st.sources.map(x => x.id === e.sourceId ? { ...x, status: e.status, progress: e.progress } : x) }))
         break
       case 'source.deleted':
         set(st => ({ sources: st.sources.filter(x => x.id !== e.sourceId) }))

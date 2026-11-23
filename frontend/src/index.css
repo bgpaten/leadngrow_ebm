@@ -418,3 +418,72 @@ small.full { width: 100%; }
 .top-logout { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; cursor: pointer; padding: 2px 6px; }
 .top-logout:hover { color: var(--red); border-color: var(--red); }
 .top-pill.warn { color: var(--amber); border-color: #f59e0b66; background: #f59e0b12; }
+
+/* ---------- M6a-1: big uploads ---------- */
+.progress { position: relative; height: 18px; background: #0b0f17; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; margin: 6px 0; }
+.progress i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--cyan-dim), var(--cyan)); transition: width .4s; }
+.progress span { position: relative; display: block; text-align: center; font: 700 10px/18px var(--pixel-font); color: var(--ink); text-shadow: 0 0 4px #000; }
+.ingest { display: flex; flex-direction: column; gap: 4px; }
+.sheet-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+
+/* M6a-2 · Rak Arsip */
+.shelf-warnings { margin: 6px 0 0 16px; padding: 0; font-size: 11px; color: #fcd34d; list-style: disc; }
+.shelf-warnings li { margin: 2px 0; }
+.shelf-group h4 { font: 11px var(--pixel-font); color: var(--muted); margin: 10px 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+.shelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.shelf-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px;
+  background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; color: inherit; cursor: pointer; }
+.shelf-card span { font-size: 11px; color: var(--muted); }
+.shelf-card b { font: 16px var(--pixel-font); }
+.shelf-card small { font-size: 10px; color: var(--muted); }
+.shelf-card.active { border-color: var(--green); box-shadow: 0 0 0 1px #22c55e55 inset; }
+.shelf-card.empty b { color: var(--muted); }
+.shelf-browser { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.shelf-table-wrap { overflow: auto; max-height: 320px; border: 1px solid var(--line); border-radius: 6px; }
+.shelf-table { border-collapse: collapse; width: 100%; font-size: 11px; }
+.shelf-table th { position: sticky; top: 0; background: #111827; text-align: left; padding: 4px 6px; font-weight: 600; white-space: nowrap; }
+.shelf-table td { padding: 3px 6px; border-top: 1px solid #1f2937; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+
+/* M6a-3 · Kecukupan data */
+.trigger-note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+.ready-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.ready-card { background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.ready-card.ok { border-color: #22c55e88; }
+.ready-card header { display: flex; align-items: center; gap: 6px; }
+.ready-card header b { font: 13px var(--pixel-font); }
+.ready-check { display: grid; grid-template-columns: 16px 1fr; gap: 4px; font-size: 11px; }
+.ready-check .lbl { color: var(--ink); }
+.ready-check .det { grid-column: 2; color: var(--muted); font-size: 10.5px; }
+.ready-check.soft .lbl { color: var(--muted); }
+.req-list { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.req-list li { border-left: 3px solid #f59e0b; padding: 3px 8px; background: #0b0f17; }
+.req-list li.done { border-left-color: #22c55e; color: var(--muted); text-decoration: line-through; }
+.assign-row { display: grid; grid-template-columns: 1fr 140px auto; gap: 6px; align-items: center; font-size: 12px; padding: 3px 0; border-top: 1px solid #1f2937; }
+.assign-row small { color: var(--muted); }
+.section-title { font: 11px var(--pixel-font); color: var(--muted); margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+
+/* M6b · Rencana Program */
+.plan-dialog .pixel-tabs { flex-wrap: wrap; }
+.plan-running { border: 1px dashed #8b6bd6; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-bottom: 6px; }
+.plan-empty { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 12px; }
+.plan-head { display: flex; align-items: center; gap: 8px; font-size: 12px; flex-wrap: wrap; }
+.plan-head small { display: block; }
+.plan-notes { margin: 4px 0; padding-left: 18px; font-size: 11.5px; color: var(--muted); }
+.plan-insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; margin: 8px 0; }
+.plan-insights > div { background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; font-size: 12px; }
+.plan-insights small { color: var(--muted); font-size: 10.5px; }
+.plan-insights b { font: 14px var(--pixel-font); }
+.plan-insights .neg { color: #fca5a5; } .plan-insights .pos { color: var(--green); }
+.plan-campaigns { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.plan-card { background: #0b0f17; border: 1px solid var(--line); border-left: 3px solid #8b6bd6; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.plan-card header { display: flex; align-items: center; gap: 6px; }
+.plan-date { font: 12px var(--pixel-font); } .plan-date small { color: var(--muted); }
+.plan-name { font-size: 13px; }
+.plan-skus { display: flex; flex-wrap: wrap; gap: 4px; }
+.sku { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 11px; }
+.sku small { color: var(--muted); } .sku.noprice { border-color: #f59e0b88; }
+.obj-acq { background: #1e3a8a; color: #bfdbfe; } .obj-bond { background: #4c1d95; color: #ddd6fe; } .obj-react { background: #134e4a; color: #99f6e4; }
+.scout-row { border-top: 1px solid #1f2937; padding: 4px 0; font-size: 12px; } .scout-row ul { margin: 2px 0; padding-left: 18px; }
+.scout-row a { color: #93c5fd; }
+.plan-table { width: 100%; font-size: 11px; border-collapse: collapse; } .plan-table td, .plan-table th { padding: 2px 4px; border-bottom: 1px solid #1f2937; text-align: left; }
+.plan-manual { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }

@@ -14,7 +14,8 @@ export default defineConfig({
     proxy: {
       // leadngrow-bridge (FastAPI). The browser only ever talks to the bridge.
       '/bridge': {
-        target: 'http://127.0.0.1:8090',
+        // override with BRIDGE_URL=http://127.0.0.1:8091 to point a second dev server at another bridge
+        target: process.env.BRIDGE_URL ?? 'http://127.0.0.1:8090',
         changeOrigin: true,
         ws: true,
       },

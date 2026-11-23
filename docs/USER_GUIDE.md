@@ -15,7 +15,7 @@ dan turun tangan di titik yang penting — terutama **tanda tangan Bos di Tahap 
 5. [Ruangan, agent, dan 9 tahap](#5-ruangan-agent-dan-9-tahap)
 6. [Alur kampanye dari awal sampai akhir](#6-alur-kampanye-dari-awal-sampai-akhir)
 7. [Memasukkan data — Pusat Data & API](#7-memasukkan-data--pusat-data--api)
-8. [Membuat kampanye manual — Papan Tulis Strategi](#8-membuat-kampanye-manual--papan-tulis-strategi)
+8. [Rencana Program & kampanye manual — Papan Strategi](#8-rencana-program--kampanye-manual--papan-strategi)
 9. [Pemicu otomatis](#9-pemicu-otomatis)
 10. [Approval Gate — meninjau dan menandatangani (Bos)](#10-approval-gate--meninjau-dan-menandatangani-bos)
 11. [Pipeline (Kanban)](#11-pipeline-kanban)
@@ -181,17 +181,58 @@ Buka lewat tab **DATA**, objek di Ruang Arsip, atau dengan menyeret berkas ke la
 - Setiap data API masuk diperiksa **pemicu stok mengendap** (bab 9).
 
 ### 7.2 Tab 2 · Upload Berkas
-Format: **.xlsx, .csv** (langsung dibaca), **.pdf, .png, .jpg, .webp, .docx** (dibaca AI/OCR), **.txt**.
-Maks 5 MB.
+Format: **.xlsx, .xlsm, .csv, .tsv, .txt** (langsung dibaca, **hingga 1 GB**), **.pdf, .png, .jpg, .webp, .docx**
+(dibaca AI/OCR, maks 5 MB).
+
+**Berkas besar** (mis. laporan penjualan bulanan puluhan MB) diunggah **bertahap per 5 MB** lalu diproses di
+latar belakang. Kartu berkas menampilkan progres upload, lalu progres parsing (jumlah baris, baris/detik,
+sisa waktu) dengan tombol **⏸ Jeda / ▶ Lanjut / ✕ Batalkan**. Koneksi putus atau halaman tertutup? Pilih
+berkas yang sama lagi — upload **melanjutkan** dari potongan terakhir. Server restart? Parsing lanjut sendiri
+dari titik terakhir. Berkas yang persis sama tidak diproses dua kali (ditandai *Duplikat*). Untuk berkas sangat
+besar, ekspor CSV lebih cepat daripada XLSX.
+
+**Dirapikan ke rak.** Setelah terbaca, tiap sheet dikenali lalu isinya disusun ke rak berlabel: laporan penjualan
+→ ringkasan harian per outlet & produk; sheet COGS → resep dan harga/HPP per wilayah; formulir promo → paket,
+harga promo, pemohon & penyetuju; target → target per outlet; budget → biaya media. Kartu berkas menampilkan
+jenis tiap sheet dan **catatan** bila ada yang janggal (mis. total di sheet tidak sama dengan jumlah barisnya,
+nama paket kembar). Sheet yang tidak dikenali ditandai *Belum dirak* — tidak ditebak. Mengunggah laporan
+penjualan untuk tanggal yang sudah ada: angka dari berkas **terbaru** yang dipakai, yang lama tetap disimpan.
 
 1. Klik atau seret berkas ke kotak (atau ke lantai kantor).
 2. Tabel langsung terbaca; **foto nota / laporan / flyer** menampilkan "OCR berjalan…" (30–90 detik), lalu
    badge **OCR Hermes** dan ringkasan isi.
 3. Periksa **chip pemetaan kolom**: hijau = dikenali, merah = kolom wajib tidak ditemukan.
-4. Jika pemicu data-masuk aktif (default), kampanye **otomatis** dibuat — kartu berubah menjadi
-   *✓ Terkirim ke Tahap 1 · CMP-…*. Jika tidak, klik **🚀 Proses & Kirim ke Stage 1**, isi nama, tujuan,
-   jenis jadwal, diskon usulan, lalu **Kirim**.
+4. Upload **tidak lagi membuat kampanye otomatis**. Data dirapikan ke rak, lalu kecukupan data per wilayah dicek
+   ulang (tab **5 · Kecukupan**). Untuk tabel stok kecil, tombol **🚀 Proses & Kirim ke Stage 1** masih tersedia
+   bila Bos ingin menjalankan kampanye manual dari berkas itu.
 5. OCR gagal? Klik **🔎 Ekstrak dengan Hermes (OCR)** untuk mencoba lagi.
+
+### 7.2b Tab 4 · Rak Arsip
+Ringkasan semua rak (Master · Promo · Penjualan) dengan jumlah entri; rak penjualan menampilkan rentang tanggal,
+jumlah hari, dan outlet. Klik sebuah rak untuk melihat isinya: kotak **Cari** (produk/outlet/paket), filter
+**Wilayah**, dan kolom *asal* (sheet · baris) untuk menelusuri ke berkas aslinya.
+
+### 7.2c Tab 5 · Kecukupan data & Permintaan Data
+Siklus riset (Scout → Strategi → Finance → Desain → Bos) berjalan **per wilayah** dan baru mulai bila data wilayah
+itu cukup. Kartu tiap wilayah menampilkan checklist:
+
+| Syarat | Dari mana | Wajib untuk mulai |
+|---|---|---|
+| Daftar outlet | sheet Target wilayah | Ya |
+| Harga per wilayah | sheet COGS wilayah | Ya |
+| HPP produk | kolom HPP di sheet COGS | Ya |
+| Penjualan ≥ 3 bulan (90 hari) | laporan penjualan outlet wilayah itu | Ya |
+| Contoh perhitungan promo | formulir promo perusahaan | Untuk Finance (nanti) |
+
+Bila semua syarat wajib terpenuhi, kartu menjadi **Siap · horizon N bln** (horizon = jumlah bulan data penjualan,
+maks 12) dan muncul di Quest Log. Yang kurang menjadi **Permintaan Data** yang spesifik, misalnya *"Penjualan Sumbar
+Agu–Okt 2026: … unggah laporan penjualan 25 Agu 2026 – 31 Okt 2026"*. Permintaan otomatis tercoret begitu datanya
+masuk. Jumlah permintaan terbuka tampil di judul tab.
+
+**Outlet tanpa wilayah.** Laporan penjualan WIT tidak mencantumkan wilayah, hanya outlet dan area. Outlet
+dicocokkan ke wilayah lewat nama di sheet Target (besar/kecil huruf dan spasi diabaikan). Outlet yang tidak ada di
+sheet Target mana pun dikelompokkan per area. Bos memilih wilayahnya lalu klik **Tetapkan** (bisa dilepas lagi).
+Sistem tidak menebak. Sheet COGS saja (mis. *COGS SBA*) tidak dianggap wilayah.
 
 ### 7.3 Kolom yang dikenali otomatis
 Minimal butuh **stok** dan **HPP**. Nama kolom tidak harus persis:
@@ -212,9 +253,39 @@ Riwayat semua koneksi dan upload: status, jumlah baris, waktu, dan siapa pengung
 
 ---
 
-## 8. Membuat kampanye manual — Papan Tulis Strategi
+## 8. Rencana Program & kampanye manual — Papan Strategi
 
-Klik **papan tulis** di Ruang Strategi:
+Klik **papan tulis** di Ruang Strategi.
+
+### 8.1 Rencana Program per wilayah (otomatis)
+Begitu sebuah wilayah lolos gerbang kecukupan (bab 7.2c), siklus riset berjalan sendiri. Agent Data, Scout,
+dan Strategi terlihat bekerja di kantor:
+
+1. **Data** menganalisis penjualan outlet wilayah itu: produk teratas, produk baru, produk yang penjualannya
+   turun (30 hari terakhir vs 30 hari sebelumnya), slow-moving, pola hari, kanal (online/POS), outlet yang
+   omsetnya turun. Produk tambahan/kemasan (rata-rata < Rp2.000) tidak dijadikan SKU promo.
+2. **Scout** meriset kompetitor untuk maksimal 7 produk prioritas. Temuan yang tersimpan < 7 hari dipakai
+   ulang; sisanya dicari di web lewat mesin AI. Mesin AI mati → rencana tetap dibuat dengan catatan
+   *tanpa data kompetitor*.
+3. **Strategi** menyusun **Rencana Program** sepanjang horizon (3–12 bulan, mulai 7 hari dari hari ini):
+   satu kampanye per bulan pada momen terkuat bulan itu (Ramadan, Pasca-Lebaran, Tahun Baru, HUT RI, 12.12,
+   gajian, …), plus kampanye kedua untuk momen besar. Momen yang **bentrok dengan promo yang sudah berjalan**
+   (formulir promo di arsip) dilewati dan dicatat.
+
+Setiap kampanye berisi: tanggal aksi, tujuan, momen, **SKU dari data penjualan wilayah** (dengan angka
+omset, porsi, tren), outlet (semua, atau fokus ke outlet yang omsetnya turun untuk reaktivasi), kanal, dan
+**alasan berbasis data**. Kampanye tanpa SKU tidak dibuat. SKU yang harga/HPP-nya belum ada ditandai
+kuning — Finance akan memintanya. Status semua kampanye: **Menunggu Finance** (perhitungan Finance dan
+persetujuan Bos per kampanye menyusul di M6c).
+
+Tab wilayah di atas papan: ✓ ada rencana · ⚠ ada data penjualan baru sejak rencana dibuat · ⏳ riset sedang
+berjalan · • data cukup tetapi belum ada rencana · … data belum cukup. Bos bisa klik **↻ Susun ulang**;
+rencana lama disimpan sebagai riwayat.
+
+Tanggal hari besar Islam dan Imlek adalah **perkiraan** — cek kalender resmi sebelum eksekusi.
+
+### 8.2 Kampanye manual (alur lama)
+Di bagian bawah papan, buka **Kampanye manual**:
 1. Pilih tujuan: 🎯 Akuisisi · 🤝 Bonding · 🔄 Reaktivasi.
 2. Isi nama kampanye, pilih jadwal tahunan / insidental, geser diskon.
 3. Klik **🚀 Generate & Jalankan (Tahap 3→9)**.
@@ -229,12 +300,15 @@ Tab **PEMICU** (atau papan log di Ruang Arsip). Bos dapat mengubah dan **💾 Si
 
 | Pemicu | Kapan aktif | Pengaturan |
 |---|---|---|
-| 📥 **Data masuk** | Setiap upload tabel / hasil OCR yang punya stok+HPP | diskon, tujuan |
 | 📦 **Stok mengendap** | Setiap data API masuk: SKU idle ≥ N hari **dan** stok ≥ M unit → kampanye clearance khusus SKU itu (maks 1×/sumber/hari) | N hari, M unit, diskon · **⚡ Picu sekarang** |
 | ⏰ **Waktu** | Sebulan sekali pada tanggal & jam WIB (default tgl 20 09:00 = 5 hari sebelum gajian) | tanggal, jam, menit, diskon · **⚡ Picu sekarang** |
 | 🔁 **Polling API** | Menarik ulang endpoint per jam / harian | on/off |
 
-Bagian **Riwayat pemicu** menunjukkan apa yang aktif, kapan, dan kampanye yang dibuat.
+Bagian **Riwayat pemicu** menunjukkan apa yang aktif, kapan, dan kampanye yang dibuat, termasuk catatan
+*data cukup · wilayah* saat sebuah wilayah lolos gerbang kecukupan.
+
+> Pemicu **Data masuk** dihapus (M6a-3): upload tidak lagi membuat kampanye. Data baru hanya membuat sistem
+> mengecek ulang kecukupan data (bab 7.2c).
 
 ---
 
@@ -381,7 +455,10 @@ membuka baki persetujuan.
 - **Tahap 8 (publikasi)** default **mock** — tidak ada yang diposting. Mode live baru mendukung Facebook Page
   (perlu diaktifkan admin); Instagram, TikTok, WhatsApp belum.
 - **Angka PDCA** masih demo.
-- **Libur bergerak** belum ada di kalender.
+- **Libur bergerak** belum ada di kalender. Rencana Program memakai tanggal perkiraan untuk Ramadan, Lebaran,
+  Idul Adha, dan Imlek (2027–2029).
+- **Kampanye di Rencana Program** belum masuk Finance & persetujuan Bos (menyusul M6c).
+- **Data kompetitor dari API/berkas Bos** belum bisa dimasukkan; Scout memakai pencarian web.
 - **Cek bentrok jadwal (IAT)** hanya membandingkan kampanye di sistem ini; sistem IAT perusahaan belum
   tersambung.
 - **Chat, OCR, scan web** butuh mesin AI aktif dan memakan 10–90 detik.
@@ -419,7 +496,10 @@ dan browser Chrome/Edge terbaru.
 | Approval Gate | Tahap 6: jeda wajib menunggu keputusan & TTD pimpinan |
 | Bridge | Server penghubung kantor dengan mesin AI dan data |
 | Hermes | Mesin AI (reasoning, OCR/vision, pencarian web) |
-| Data-inflow | Pemicu ketika data baru diunggah |
+| Gerbang kecukupan | Cek per wilayah: master lengkap + penjualan ≥ 3 bulan, sebelum siklus riset mulai |
+| Permintaan Data | Daftar data yang masih kurang, dibuat otomatis dari gerbang kecukupan |
+| Rencana Program | Kumpulan kampanye per wilayah untuk 3–12 bulan, disusun Strategi dari data penjualan |
+| Horizon | Panjang rencana = jumlah bulan data penjualan, maks 12 |
 | Slow-moving / stok mengendap | Barang yang lama tidak terjual |
 | Net margin | (Pendapatan − HPP) ÷ pendapatan setelah diskon |
 | HPP | Harga pokok penjualan / modal per unit |

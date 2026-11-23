@@ -21,11 +21,16 @@ OfficeEvents pushed on /bridge/ws (JSON, one per message):
     trigger.fired     {trigger, kind, campaignId, detail}
     triggers.updated  {rules}
     intel.updated     {intel}
+    source.progress   {sourceId, status, progress}   big-file parsing progress (not persisted)
+    readiness.updated {readiness}      M6a-3 gate per region + Data Requests
+    research.status   {region, step, running}        M6b research run progress (not persisted)
+    plan.updated      {plan}           M6b new Rencana Program for a region
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -43,6 +48,10 @@ from .sources import Sources
 from .triggers import Triggers
 from .auth import DEV_USER, SESSION_COOKIE, SESSION_TTL, Auth, AuthError, User
 from .intel import Intel
+from .bigdata import MAX_CHUNK, BigData, UploadError
+from .readiness import Readiness
+from .research import Research
+from .shelves import Shelver
 from .hermes import HermesError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -57,7 +66,7 @@ class Bus:
         self.subs: set[asyncio.Queue] = set()
 
     async def emit(self, ev: dict[str, Any]) -> None:
-        if ev["type"] not in ("agent.message",):
+        if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated"):  # high-frequency, not worth persisting
             self.store.log_event(ev)
         for q in list(self.subs):
             if q.qsize() < 500:
@@ -100,6 +109,22 @@ class CommitIn(BaseModel):
     discountPct: float = Field(25, ge=0, le=100)
 
 
+class ResearchIn(BaseModel):
+    region: str = Field(..., min_length=1, max_length=60)
+
+
+class AssignIn(BaseModel):
+    region: str = Field("", max_length=60)
+    areas: list[str] = Field(default_factory=list, max_length=500)
+    outlets: list[str] = Field(default_factory=list, max_length=2000)
+
+
+class UploadSessionIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=160)
+    size: int = Field(gt=0)
+    mime: str = Field("", max_length=120)
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
@@ -138,6 +163,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.sources.triggers = app.state.triggers
         app.state.triggers.sources = app.state.sources
         app.state.intel = Intel(store, hermes, bus.emit)
+        app.state.bigdata = BigData(store, bus.emit, settings.db_path.parent / "uploads",
+                                    max_bytes=int(os.environ.get("BIG_UPLOAD_MAX_MB", "1024")) * 1024 * 1024)
+        app.state.bigdata.triggers = app.state.triggers
+        app.state.shelver = Shelver(store, app.state.bigdata)
+        app.state.bigdata.shelver = app.state.sources.shelver = app.state.shelver
+        app.state.readiness = Readiness(store, bus.emit)
+        app.state.readiness.triggers = app.state.triggers
+        app.state.triggers.readiness = app.state.readiness
+        app.state.research = Research(store, hermes, bus.emit, app.state.readiness, settings, pipeline)
+        app.state.readiness.research = app.state.research
+        await asyncio.to_thread(app.state.readiness.evaluate)
+        app.state.research.resume()
+        app.state.bigdata.start()
         log.info("bridge up · db=%s · hermes=%s (enabled=%s, stages=%s, key=%s)", settings.db_path,
                  settings.hermes_url, settings.hermes_enabled, sorted(settings.hermes_stages),
                  "set" if settings.api_key else "missing")
@@ -145,6 +183,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.scheduler_enabled:
             app.state.triggers.start()
         yield
+        await app.state.bigdata.stop()
+        for t in app.state.research.tasks.values():
+            t.cancel()
         await app.state.triggers.stop()
         await app.state.sources.shutdown()
         await pipeline.shutdown()
@@ -233,6 +274,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sources": app.state.sources.list_public(),
             "triggers": {"rules": app.state.triggers.rules(), "history": app.state.triggers.history()},
             "intel": app.state.intel.cached(),
+            "readiness": app.state.readiness.cached(),
+            "research": app.state.research.state(),
             "events": app.state.store.recent_events(40),
             "hermes": {"enabled": settings.hermes_enabled, "reachable": await app.state.hermes.health()},
         }
@@ -384,8 +427,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except HermesError as exc:
             raise HTTPException(503, f"OCR gagal: {exc}") from exc
         stored = app.state.store.get_source(sid)
-        if stored and stored.get("items"):
-            await T().on_upload_ready(stored)
+        if stored:
+            await T().on_data_changed(stored)
         return src
 
     @app.get("/bridge/intel")
@@ -398,6 +441,112 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await app.state.intel.scan(q.query, q.force)
         except HermesError as exc:
             raise HTTPException(503, f"Hermes tidak tersedia: {exc}") from exc
+
+    # ------------------------------------------------------- big uploads (M6a-1)
+    def B() -> BigData:
+        return app.state.bigdata
+
+    @app.post("/bridge/uploads", status_code=201)
+    async def create_upload(d: UploadSessionIn, request: Request) -> dict[str, Any]:
+        try:
+            return B().create_upload(d.filename, d.size, d.mime, user(request).name)
+        except UploadError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/bridge/uploads/{uid}")
+    async def get_upload(uid: str) -> dict[str, Any]:
+        try:
+            return B().get_upload(uid)
+        except KeyError as exc:
+            raise HTTPException(404, "sesi upload tidak ditemukan") from exc
+
+    @app.put("/bridge/uploads/{uid}/chunks/{n}")
+    async def put_chunk(uid: str, n: int, request: Request) -> dict[str, Any]:
+        body = await request.body()
+        if len(body) > MAX_CHUNK:
+            raise HTTPException(413, "potongan terlalu besar")
+        try:
+            return await asyncio.to_thread(B().put_chunk, uid, n, body, request.headers.get("X-Chunk-Sha256"))
+        except KeyError as exc:
+            raise HTTPException(404, "sesi upload tidak ditemukan") from exc
+        except UploadError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/bridge/uploads/{uid}/complete", status_code=201)
+    async def complete_upload(uid: str) -> dict[str, Any]:
+        try:
+            return await B().complete_upload(uid)
+        except KeyError as exc:
+            raise HTTPException(404, "sesi upload tidak ditemukan") from exc
+        except UploadError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/bridge/uploads/{uid}", status_code=204)
+    async def cancel_upload(uid: str) -> None:
+        try:
+            B().cancel_upload(uid)
+        except KeyError as exc:
+            raise HTTPException(404, "sesi upload tidak ditemukan") from exc
+
+    @app.post("/bridge/sources/{sid}/ingest/{action}")
+    async def ingest_control(sid: str, action: Literal["pause", "resume", "cancel"]) -> dict[str, Any]:
+        try:
+            return await B().control(sid, action)
+        except KeyError as exc:
+            raise HTTPException(404, "proses parsing tidak ditemukan") from exc
+        except UploadError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/bridge/sources/{sid}/rows")
+    async def source_rows(sid: str, sheet: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        limit = max(1, min(limit, 500))
+        return {"total": B().row_count(sid), "rows": B().rows(sid, sheet, limit, max(0, offset))}
+
+    @app.get("/bridge/readiness")
+    async def readiness() -> dict[str, Any]:
+        return app.state.readiness.cached()
+
+    @app.post("/bridge/readiness/refresh")
+    async def readiness_refresh() -> dict[str, Any]:
+        return await app.state.readiness.refresh("manual")
+
+    @app.put("/bridge/readiness/assign")
+    async def readiness_assign(d: AssignIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.readiness.assign(d.region, d.areas, d.outlets)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return await app.state.readiness.refresh("assign")
+
+    @app.get("/bridge/plans")
+    async def plans() -> dict[str, Any]:
+        return app.state.research.state()
+
+    @app.get("/bridge/plans/{pid}")
+    async def plan(pid: str) -> dict[str, Any]:
+        p = app.state.research.get(pid)
+        if not p:
+            raise HTTPException(404, f"rencana {pid} tidak ada")
+        return {**p, "history": app.state.research.history(p["region"])}
+
+    @app.post("/bridge/research/run", status_code=202)
+    async def research_run(d: ResearchIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            started = app.state.research.start(d.region, "manual")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"started": started, "running": list(app.state.research.status.values())}
+
+    @app.get("/bridge/shelves")
+    async def shelves() -> dict[str, Any]:
+        return {"shelves": await asyncio.to_thread(app.state.shelver.summary)}
+
+    @app.get("/bridge/shelves/{name}")
+    async def shelf(name: str, limit: int = 50, offset: int = 0, q: str = "", region: str = "") -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(app.state.shelver.browse, name, max(1, min(limit, 500)), max(0, offset), q, region)
+        except KeyError as exc:
+            raise HTTPException(404, f"rak {name} tidak ada") from exc
 
     @app.websocket("/bridge/ws")
     async def ws(socket: WebSocket) -> None:

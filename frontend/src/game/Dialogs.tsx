@@ -9,6 +9,8 @@ import { WarRoomDialog } from './dialogs/WarRoom'
 import { CharacterDialog } from './dialogs/Character'
 import { TriggerDialog } from './dialogs/Triggers'
 import { IntelDialog } from './dialogs/Intel'
+import { ProgramPlanDialog } from './dialogs/ProgramPlan'
+import { OFFICE_MODE } from '../services/officeClient'
 import type { CampaignDraft, ScrapeFinding, PdcaResult } from './types'
 import { cn } from '@/lib/utils'
 import { useState } from 'react'
@@ -24,7 +26,7 @@ export function Dialogs() {
         <motion.div className="dialog-backdrop"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onClick={close}>
-          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel'].includes(dialog.kind ?? '') && 'wide')}
+          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy'] : [])].includes(dialog.kind ?? '') && 'wide')}
             initial={{ scale: 0.9, y: 20, opacity: 0 }} animate={{ scale: 1, y: 0, opacity: 1 }} exit={{ scale: 0.92, y: 10, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             onClick={e => e.stopPropagation()}>
@@ -53,6 +55,11 @@ function DialogTitle({ children, icon }: { children: React.ReactNode; icon: stri
 
 /* ---------------- Strategy board ---------------- */
 function StrategyDialog() {
+  if (OFFICE_MODE === 'bridge') return <ProgramPlanDialog manual={<ManualCampaignForm embedded />} />
+  return <ManualCampaignForm />
+}
+
+function ManualCampaignForm({ embedded = false }: { embedded?: boolean }) {
   const set = useOffice(s => s.setDialog)
   const addTerminal = useOffice(s => s.addTerminal)
   const [title, setTitle] = useState('Kampanye Reaktivasi Bulanan')
@@ -72,7 +79,7 @@ function StrategyDialog() {
     } finally { setRunning(false) }
   }
 
-  return <div className="dialog-body"><DialogTitle icon="📋">PAPAN TULIS STRATEGI · Tahap 3-4</DialogTitle>
+  return <div className={embedded ? '' : 'dialog-body'}>{!embedded && <DialogTitle icon="📋">PAPAN TULIS STRATEGI · Tahap 3-4</DialogTitle>}
     <p>Tujuan program (pilih stiker):</p>
     <div className="sticker-row">
       {(['acquisition', 'bonding', 'reactivation'] as const).map(o => <button key={o}
