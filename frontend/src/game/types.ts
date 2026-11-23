@@ -262,7 +262,7 @@ export interface RegionReadiness {
   readySince: number | null
   menuSold?: number; menuMissingHpp?: number
 }
-export interface DataRequest { id: string; region: string | null; kind: 'outlets' | 'cogs' | 'sales' | 'assign' | 'hpp' | 'design' | 'pdca'; text: string; status: 'open' | 'done'; createdAt: number; doneAt: number | null; missingDays?: number }
+export interface DataRequest { id: string; region: string | null; kind: 'outlets' | 'cogs' | 'sales' | 'assign' | 'hpp' | 'design' | 'pdca' | 'master'; text: string; status: 'open' | 'done'; createdAt: number; doneAt: number | null; missingDays?: number }
 export interface HppNeed { region: string; product: string; category: string | null; qty: number; sales: number; candidate: string | null; inPlan: boolean }
 export interface Readiness {
   evaluatedAt: number; minDays: number; salesFrom: string | null; salesTo: string | null

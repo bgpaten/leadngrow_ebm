@@ -337,7 +337,8 @@ function ReadinessTab() {
       {error && <p className="text-red-400">⚠ {error}</p>}
 
       <h4 className="section-title">Permintaan Data ({open.length})</h4>
-      {open.length === 0 ? <p className="muted">Tidak ada — semua wilayah yang dikenal sudah cukup datanya.</p> : (
+      {open.length === 0 ? <p className="muted">{rd.regions.length > 0 && rd.regions.every(r => r.ready)
+        ? 'Tidak ada — semua wilayah sudah cukup datanya.' : 'Tidak ada permintaan terbuka.'}</p> : (
         <ul className="req-list">{open.map(r => <li key={r.id}>{r.text}</li>)}</ul>
       )}
       {done.length > 0 && (

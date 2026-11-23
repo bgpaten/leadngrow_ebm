@@ -125,6 +125,9 @@ class ReadinessApiTest(unittest.TestCase):
             with TestClient(create_app(s)) as client:
                 snap = client.get("/bridge/snapshot").json()
                 self.assertEqual(snap["readiness"]["regions"], [])      # evaluated on startup
+                # empty archive: the base data is requested, not "everything is enough"
+                self.assertEqual({x["id"] for x in snap["readiness"]["requests"] if x["status"] == "open"},
+                                 {"*:master", "*:sales"})
                 data = workbook()
                 up = client.post("/bridge/uploads", json={"filename": "promo.xlsx", "size": len(data)}).json()
                 client.put(f"/bridge/uploads/{up['id']}/chunks/0", content=data)

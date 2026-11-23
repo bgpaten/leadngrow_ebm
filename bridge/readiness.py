@@ -232,7 +232,7 @@ class Readiness:
             })
 
         self.store.set_setting("hppNeeds", {"evaluatedAt": time.time(), "regions": needs})
-        requests = self._requests(out_regions, unassigned)
+        requests = self._requests(out_regions, unassigned, has_sales=bool(all_dates))
         state = {
             "evaluatedAt": time.time(),
             "minDays": MIN_DAYS,
@@ -247,8 +247,18 @@ class Readiness:
         self.store.set_setting("readiness", state)
         return state
 
-    def _requests(self, regions: list[dict[str, Any]], unassigned: dict[str, Any]) -> list[dict[str, Any]]:
+    def _requests(self, regions: list[dict[str, Any]], unassigned: dict[str, Any],
+                  has_sales: bool = True) -> list[dict[str, Any]]:
         need: dict[str, dict[str, Any]] = {}
+        # Empty archive: no region is known yet, so the per-region requests below cannot exist — ask for the base data.
+        if not regions:
+            need["*:master"] = {"region": None, "kind": "master", "text": (
+                "Data master belum ada: unggah workbook promo perusahaan (sheet COGS, Target, Promo, Budget per wilayah). "
+                "Dari sini sistem mengenali wilayah, daftar outlet, harga, dan HPP.")}
+            if not has_sales:
+                need["*:sales"] = {"region": None, "kind": "sales", "text": (
+                    "Laporan penjualan belum ada: unggah ekspor penjualan (WIT) minimal 3 bulan terakhir (90 hari) "
+                    "untuk semua outlet.")}
         for r in regions:
             name = r["region"]
             c = {x["key"]: x for x in r["checks"]}
