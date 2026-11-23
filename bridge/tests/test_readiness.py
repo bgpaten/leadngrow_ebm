@@ -147,5 +147,33 @@ class ReadinessApiTest(unittest.TestCase):
                 self.assertIn("regions", client.post("/bridge/readiness/refresh").json())
 
 
+class UploadQueueTest(unittest.TestCase):
+    """Regression: a parsed big table used to crash the ingest worker (None schema score in the log line),
+    leaving every later upload 'queued' forever."""
+
+    def test_sequential_uploads_all_parsed(self):
+        from bridge.tests.test_shelves import sales_tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Settings(hermes_enabled=False, db_path=Path(tmp) / "t.db", stage_delay=0, scheduler_enabled=False)
+            with TestClient(create_app(s)) as client:
+                ids = []
+                for k in range(3):
+                    data = sales_tsv(list(range(-30 * (k + 1), -30 * k)), f"PADANG - OUTLET {k}", 10000)
+                    up = client.post("/bridge/uploads", json={"filename": f"s{k}.tsv", "size": len(data)}).json()
+                    client.put(f"/bridge/uploads/{up['id']}/chunks/0", content=data)
+                    ids.append(client.post(f"/bridge/uploads/{up['id']}/complete").json()["id"])
+                st, agent = {}, None
+                for _ in range(300):
+                    snap = client.get("/bridge/snapshot").json()
+                    st = {x["id"]: x["status"] for x in snap["sources"]}
+                    agent = snap["agents"]["data"]["state"]
+                    if all(st.get(i) == "parsed" for i in ids) and agent == "idle":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual([st.get(i) for i in ids], ["parsed"] * 3)
+                self.assertFalse(client.app.state.bigdata._task.done())       # worker still alive
+                self.assertEqual(agent, "idle")                                # Data agent back to idle afterwards
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -194,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.bigdata = BigData(store, bus.emit, settings.db_path.parent / "uploads",
                                     max_bytes=int(os.environ.get("BIG_UPLOAD_MAX_MB", "1024")) * 1024 * 1024)
         app.state.bigdata.triggers = app.state.triggers
+        app.state.bigdata.pipeline = pipeline
         app.state.shelver = Shelver(store, app.state.bigdata)
         app.state.bigdata.shelver = app.state.sources.shelver = app.state.shelver
         app.state.readiness = Readiness(store, bus.emit)

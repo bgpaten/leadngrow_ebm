@@ -244,6 +244,7 @@ class BigData:
         self.tmp = upload_dir / "tmp"
         self.max_bytes = max_bytes
         self.triggers: Any = None
+        self.pipeline: Any = None   # Data agent shows parse/shelve work in the office
         self.shelver: Any = None
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
@@ -483,10 +484,12 @@ class BigData:
             job = self._get("ingest_jobs", sid)
             if not job or job["status"] not in ("queued", "running"):
                 continue
+            await self._agent("working", "parse_file")        # the Data agent is seen working in the office
             try:
                 self._running = asyncio.ensure_future(asyncio.to_thread(self.run_job, sid))
                 await self._running
             except Exception as exc:  # noqa: BLE001
+                await self._agent("idle", None)
                 log.exception("ingest %s failed", sid)
                 job = self._get("ingest_jobs", sid) or {"id": sid}
                 job.update(status="error", error=str(exc)[:300])
@@ -498,16 +501,40 @@ class BigData:
                     await self.emit({"type": "source.upsert", "source": _public(src)})
                     await self.emit({"type": "run.error", "message": f"parsing {src['name']}: {exc}"})
                 continue
-            src = self.store.get_source(sid)
-            if src and src.get("status") == "parsed":
-                await self.emit({"type": "source.upsert", "source": _public(src)})
-                await self.emit({"type": "log", "tone": "ok",
-                                 "text": f"parse_file  {src['name']} · {src.get('rows', 0):,} baris · "
-                                         f"{len(src.get('sheets') or [])} sheet · skema {src.get('schemaAccuracy', 0):g}%"})
-                if self.triggers:
-                    await self.triggers.on_data_changed(src)
-            elif src and src.get("status") in ("paused", "cancelled"):
-                await self.emit({"type": "source.upsert", "source": _public(src)})
+            await self._agent("idle", None)
+            try:
+                await self._after_job(sid)
+            except Exception:  # noqa: BLE001 — the worker must survive anything, or every later upload waits forever
+                log.exception("after-ingest %s failed", sid)
+
+    async def _after_job(self, sid: str) -> None:
+        src = self.store.get_source(sid)
+        if src and src.get("status") == "parsed":
+            await self.emit({"type": "source.upsert", "source": _public(src)})
+            acc = src.get("schemaAccuracy")
+            # big tables have no schema score (they go to the shelves, not to Stage 1)
+            await self.emit({"type": "log", "tone": "ok",
+                             "text": f"parse_file  {src['name']} · {src.get('rows') or 0:,} baris · "
+                                     f"{len(src.get('sheets') or [])} sheet" + (f" · skema {acc:g}%" if acc is not None else "")})
+            if self.triggers:
+                await self.triggers.on_data_changed(src)
+        elif src and src.get("status") in ("paused", "cancelled"):
+            await self.emit({"type": "source.upsert", "source": _public(src)})
+
+    async def _agent(self, state: str, tool: str | None) -> None:
+        if self.pipeline:
+            try:
+                await self.pipeline._agent("data", state, None, tool)
+            except Exception:  # noqa: BLE001 — cosmetic, never break ingest
+                log.debug("agent state", exc_info=True)
+
+    def _agent_threadsafe(self, state: str, tool: str | None) -> None:
+        if self.pipeline and self._loop:
+            try:
+                # wait until applied, so a later "idle" from the worker can never arrive before it
+                asyncio.run_coroutine_threadsafe(self._agent(state, tool), self._loop).result(timeout=5)
+            except Exception:  # noqa: BLE001 — cosmetic
+                pass
 
     def _emit_threadsafe(self, ev: dict[str, Any]) -> None:
         if self._loop and not self._loop.is_closed():
@@ -628,6 +655,7 @@ class BigData:
         self.store.save_source(src)
         if self.shelver:
             # M6a-2: recognise each sheet and file it onto labelled shelves (never fails the parse itself)
+            self._agent_threadsafe("working", "shelve_archive")   # "menyusun rak"
             try:
                 self.shelver.shelve(sid)
             except Exception as exc:  # noqa: BLE001

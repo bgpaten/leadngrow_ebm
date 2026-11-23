@@ -299,6 +299,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
         s.patchAgent(e.agentId, {
           state: e.state, currentCampaignId: e.campaignId, tool: e.tool,
           ...(e.state === 'idle' ? { speech: undefined } : {}),
+          ...(e.tool === 'shelve_archive' ? { speech: 'Merapikan data ke rak arsip…' } : {}),
           ...(e.tool && e.tool !== prev?.tool ? { log: [...(prev?.log ?? []), `${e.tool} · ${e.campaignId ?? ''}`].slice(-20) } : {}),
         })
         break
@@ -330,9 +331,20 @@ export const useOffice = create<OfficeState>((set, get) => ({
           return { sources }
         })
         break
-      case 'source.progress':
+      case 'source.progress': {
         set(st => ({ sources: st.sources.map(x => x.id === e.sourceId ? { ...x, status: e.status, progress: e.progress } : x) }))
+        // The Data agent "talks" while it parses: file name + progress above its head.
+        const src = s.sources.find(x => x.id === e.sourceId)
+        const p = e.progress
+        if (e.status === 'parsing' && p) {
+          const pct = p.bytesTotal ? Math.floor((p.bytesDone / p.bytesTotal) * 100) : null
+          s.patchAgent('data', { state: 'working', tool: 'parse_file',
+            speech: `Parsing ${src?.name ?? 'berkas'}${pct != null ? ` · ${pct}%` : ''} · ${p.rowsDone.toLocaleString('id-ID')} baris` })
+        } else if (e.status !== 'parsing') {
+          s.patchAgent('data', { speech: undefined })
+        }
         break
+      }
       case 'source.deleted':
         set(st => ({ sources: st.sources.filter(x => x.id !== e.sourceId) }))
         break
