@@ -27,6 +27,9 @@ OfficeEvents pushed on /bridge/ws (JSON, one per message):
     plan.updated      {plan}           M6b new Rencana Program for a region
     design.updated    {style}          M6d house style learned from the design references
     pdca.updated      {pdca}           M6e standard, patterns, change proposals, connectors
+    problems.updated  {analyst}        M7a problems found by the Analyst (+ rules, last run)
+    programs.updated  {programs}       M7c program alternatives per problem (+ params)
+    competitors.updated {competitors}  M7d competitor lists, research runs, findings
 """
 from __future__ import annotations
 
@@ -56,6 +59,11 @@ from .research import Research
 from .finance import Finance
 from .design import Design
 from .pdca import Pdca
+from .analyst import Analyst
+from .needs import data_needs
+from .programs import Programs
+from .competitors import Competitors
+from .tracking import Tracker
 from .shelves import Shelver
 from .hermes import HermesError
 
@@ -73,7 +81,8 @@ class Bus:
     async def emit(self, ev: dict[str, Any]) -> None:
         if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated", "pdca.updated",
                               "design.updated"):  # high-frequency, not worth persisting
-            self.store.log_event(ev)
+            if ev["type"] not in ("problems.updated", "programs.updated", "competitors.updated"):
+                self.store.log_event(ev)
         for q in list(self.subs):
             if q.qsize() < 500:
                 q.put_nowait(ev)
@@ -135,6 +144,38 @@ class StandardIn(BaseModel):
     outletDropPct: float | None = None
     minAchievementPct: float | None = None
     minCoveragePct: float | None = Field(None, ge=10, le=100)
+
+
+class AnalystRulesIn(BaseModel):
+    rules: dict[str, float] = Field(default_factory=dict)
+
+
+class CompetitorEdit(BaseModel):
+    region: str = Field("*", max_length=60)
+    add: list[str] = Field(default_factory=list, max_length=50)
+    remove: list[str] = Field(default_factory=list, max_length=50)
+
+
+class CompetitorRun(BaseModel):
+    region: str = Field(..., min_length=1, max_length=60)
+    force: bool = False
+
+
+class ProposalAccept(BaseModel):
+    accept: bool
+
+
+class ProgramParamsIn(BaseModel):
+    params: dict[str, float] = Field(default_factory=dict)
+
+
+class ProgramDecision(BaseModel):
+    decision: Literal["choose", "reject"]
+    notes: str = Field("", max_length=2000)
+
+
+class SickStandardIn(BaseModel):
+    standard: dict[str, float] = Field(default_factory=dict)
 
 
 class ProposalDecision(BaseModel):
@@ -209,6 +250,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.finance.design = app.state.readiness.design = app.state.sources.design = app.state.design
         app.state.pdca = Pdca(store, bus.emit, app.state.research, app.state.readiness, app.state.finance)
         app.state.readiness.pdca = app.state.pdca
+        app.state.analyst = Analyst(store, bus.emit, app.state.readiness, app.state.research, pipeline)
+        app.state.readiness.analyst = app.state.analyst
+        app.state.programs = Programs(store, bus.emit, app.state.readiness, app.state.finance)
+        app.state.programs.today = app.state.research.today
+        app.state.analyst.programs = app.state.programs
+        app.state.competitors = Competitors(store, hermes, bus.emit, app.state.readiness, pipeline)
+        app.state.competitors.today = app.state.research.today
+        app.state.analyst.competitors = app.state.programs.competitors = app.state.competitors
+        app.state.tracker = Tracker(store, bus.emit, app.state.programs, app.state.readiness)
+        app.state.tracker.today = app.state.research.today
+        app.state.programs.tracker = app.state.tracker
+        if settings.scheduler_enabled:
+            app.state.analyst.start(float(os.environ.get("ANALYST_INTERVAL_S", "3600")))
         await asyncio.to_thread(app.state.readiness.evaluate)
         app.state.research.resume()
         app.state.startup_pdca = asyncio.get_running_loop().create_task(app.state.readiness.refresh("startup"))
@@ -221,9 +275,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.triggers.start()
         yield
         await app.state.bigdata.stop()
+        await app.state.analyst.stop()
         # Background work runs SQLite in worker threads: let it finish (bounded) before the store closes —
         # cancelling the asyncio task would not stop the thread and it would hit a closed connection.
-        pending = [app.state.startup_pdca, *app.state.research.tasks.values(), *app.state.design.tasks]
+        pending = [app.state.startup_pdca, *app.state.research.tasks.values(), *app.state.design.tasks,
+                   *app.state.competitors.tasks.values()]
         pending = [t for t in pending if not t.done()]
         if pending:
             _, late = await asyncio.wait(pending, timeout=30)
@@ -323,6 +379,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "research": app.state.research.state(),
             "design": app.state.design.state(),
             "pdca": app.state.pdca.state(),
+            "analyst": app.state.analyst.state(),
+            "programs": app.state.programs.state(),
+            "competitors": app.state.competitors.state(),
+            "needs": data_needs(app.state.store, app.state.readiness, app.state.design),
             "events": app.state.store.recent_events(40),
             "hermes": {"enabled": settings.hermes_enabled, "reachable": await app.state.hermes.health()},
         }
@@ -586,7 +646,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             w.writerow([it["region"], it["product"], it["category"] or "", it["qty"], it["sales"],
                         "ya" if it["inPlan"] else "", it["candidate"] or "", "", ""])
         name = f"kebutuhan-hpp-{region or 'semua'}.csv".replace(" ", "-").lower()
-        return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/bridge/design")
@@ -632,6 +692,137 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not p:
             raise HTTPException(404, "referensi desain tidak ada")
         return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/bridge/problems")
+    async def problems() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.analyst.state)
+
+    @app.post("/bridge/problems/run")
+    async def problems_run(_: User = Depends(require_bos)) -> dict[str, Any]:
+        await app.state.analyst.run("manual")
+        return app.state.analyst.state()
+
+    @app.put("/bridge/analyst/rules")
+    async def analyst_rules(d: AnalystRulesIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.analyst.set_rules(d.rules)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.analyst.run("aturan diubah")
+        return app.state.analyst.state()
+
+    def _report(model: dict[str, Any], fmt: str) -> Response:
+        from .reports import to_pdf, to_xlsx
+        if fmt == "pdf":
+            return Response(to_pdf(model), media_type="application/pdf",
+                            headers={"Content-Disposition": f'attachment; filename="{model["file"]}.pdf"'})
+        return Response(to_xlsx(model), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{model["file"]}.xlsx"'})
+
+    @app.get("/bridge/reports/program/{prog_id}.{fmt}")
+    async def report_program(prog_id: str, fmt: Literal["pdf", "xlsx"]) -> Response:
+        from .reports import program_model
+        prog = app.state.programs.get(prog_id)
+        if not prog:
+            raise HTTPException(404, f"program {prog_id} tidak ada")
+        problem = next((p for p in app.state.analyst.problems() if p["id"] == prog["problemId"]), None)
+        siblings = [p for p in app.state.programs.list_programs(include_old=True) if p["problemId"] == prog["problemId"]]
+        model = await asyncio.to_thread(program_model, app.state.store, prog, problem, siblings)
+        return await asyncio.to_thread(_report, model, fmt)
+
+    @app.get("/bridge/reports/campaign/{cid}.{fmt}")
+    async def report_campaign(cid: str, fmt: Literal["pdf", "xlsx"]) -> Response:
+        from .reports import campaign_model
+        c = next((c for p in app.state.research.plans() for c in p["campaigns"] if c["id"] == cid), None)
+        if not c:
+            raise HTTPException(404, f"kampanye {cid} tidak ada di rencana aktif")
+        model = await asyncio.to_thread(campaign_model, app.state.store, c)
+        return await asyncio.to_thread(_report, model, fmt)
+
+    @app.get("/bridge/competitors")
+    async def competitors() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.competitors.state)
+
+    @app.put("/bridge/competitors")
+    async def competitors_edit(d: CompetitorEdit, _: User = Depends(require_bos)) -> dict[str, Any]:
+        app.state.competitors.edit(d.region, d.add, d.remove)
+        st = app.state.competitors.state()
+        await app.state.bus.emit({"type": "competitors.updated", "competitors": st})
+        return st
+
+    @app.post("/bridge/competitors/research", status_code=202)
+    async def competitors_research(d: CompetitorRun, _: User = Depends(require_bos)) -> dict[str, Any]:
+        started = app.state.competitors.start(d.region, "diminta Bos", force=d.force)
+        if not started and not d.force:
+            raise HTTPException(409, f"riset {d.region} sudah dijalankan < 24 jam lalu atau sedang berjalan (pakai force untuk tetap menjalankan)")
+        return {"started": started}
+
+    @app.get("/bridge/programs")
+    async def programs() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.programs.state)
+
+    @app.post("/bridge/program-proposals/{pid}/decision")
+    async def program_proposal(pid: str, d: ProposalAccept, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            p = await app.state.tracker.decide(pid, d.accept, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"usulan {pid} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        await app.state.analyst.run("usulan pembaruan diputuskan")
+        return p
+
+    @app.put("/bridge/programs/params")
+    async def program_params(d: ProgramParamsIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.programs.set_params(d.params)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.analyst.run("asumsi program diubah")
+        return app.state.programs.state()
+
+    @app.post("/bridge/programs/{prog_id}/decision")
+    async def program_decision(prog_id: str, d: ProgramDecision, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.programs.decide(prog_id, d.decision, d.notes, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"program {prog_id} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.put("/bridge/standards/sick")
+    async def sick_standard_put(d: SickStandardIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.analyst.set_sick_standard(d.standard)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.analyst.run("standar resto sakit diubah")
+        return app.state.analyst.state()
+
+    @app.get("/bridge/templates/{kind}.csv")
+    async def template_csv(kind: str) -> Response:
+        from .opsdata import TEMPLATES, template_csv as tpl
+        if kind not in TEMPLATES:
+            raise HTTPException(404, "template tidak ada")
+        return Response("\ufeff" + tpl(kind), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="template-{kind}.csv"'})
+
+    @app.get("/bridge/needs")
+    async def needs() -> dict[str, Any]:
+        return await asyncio.to_thread(data_needs, app.state.store, app.state.readiness, app.state.design)
+
+    @app.get("/bridge/needs.csv")
+    async def needs_csv() -> Response:
+        import csv
+        import io
+        n = await asyncio.to_thread(data_needs, app.state.store, app.state.readiness, app.state.design)
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["No", "Data", "Prioritas", "Status", "Kondisi sekarang", "Dipakai untuk", "Bentuk yang diminta"])
+        for i in n["items"]:
+            w.writerow([i["no"], i["label"], i["priority"], i["status"], i["detail"], i["unlocks"], i["how"]])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="kebutuhan-data-{n["asOf"]}.csv"'})
 
     @app.get("/bridge/pdca")
     async def pdca_state() -> dict[str, Any]:

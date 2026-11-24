@@ -254,6 +254,7 @@ class BigData:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._last_emit: dict[str, float] = {}
         self._running: asyncio.Future | None = None
+        self._after: asyncio.Task | None = None   # post-parse work (readiness → analyst → programs) of the current job
 
     # --- tiny KV helpers on our own tables -------------------------------------------
     def _get(self, table: str, key: str) -> dict[str, Any] | None:
@@ -474,6 +475,9 @@ class BigData:
         if self._running and not self._running.done():
             # let the thread finish its current batch and write a checkpoint before the db closes
             await asyncio.wait({self._running}, timeout=20)
+        if self._after and not self._after.done():
+            # readiness/analyst/programs run SQLite in worker threads: let them finish before the db closes
+            await asyncio.wait({self._after}, timeout=30)
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -502,8 +506,11 @@ class BigData:
                     await self.emit({"type": "run.error", "message": f"parsing {src['name']}: {exc}"})
                 continue
             await self._agent("idle", None)
+            self._after = asyncio.ensure_future(self._after_job(sid))
             try:
-                await self._after_job(sid)
+                await asyncio.shield(self._after)     # shutdown waits for it instead of cutting it mid-thread
+            except asyncio.CancelledError:
+                raise
             except Exception:  # noqa: BLE001 — the worker must survive anything, or every later upload waits forever
                 log.exception("after-ingest %s failed", sid)
 

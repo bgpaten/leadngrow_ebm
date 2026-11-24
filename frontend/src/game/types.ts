@@ -183,6 +183,56 @@ export interface PlanCampaign {
   pdca?: PlanPdca
   decision?: { decision: 'approve' | 'revise' | 'reject'; notes: string; by: string; at: number; financePrice: number | null; finalPrice: number | null }
 }
+/** M7a Analis */
+export interface Problem {
+  id: string; kind: string; kindLabel: string; scope: string; region: string | null
+  severity: 'tinggi' | 'sedang' | 'rendah' | 'info'; status: 'aktif' | 'selesai'; title: string; summary: string; impact: number
+  evidence: Record<string, any>
+  diagnosis: {
+    receipts?: { perDay: number; perDayBefore: number; changePct: number | null }
+    ticket?: { value: number; valueBefore: number; changePct: number | null }
+    mainCause?: string; note?: string; sides?: string[]; programDirection?: string[]
+    hours?: { band: string; changePct: number | null }[]
+    channels?: { channel: string; avgDaily: number; avgDailyBefore: number; changePct: number | null }[]
+    products?: { product: string; lossPerDay: number }[]
+  }
+  firstSeen: number; lastSeen: number; relapses: number; resolvedAt?: number
+  history: { at: number; severity: string; summary: string }[]
+}
+export interface AnalystState { rules: Record<string, number>; lastRun: { at: number; reason: string; found: number } | null; problems: Problem[]
+  sickStandard: Record<string, number>; sickStandardOfficial: boolean; sickLabels: Record<string, string> }
+/** M7d competitor watch */
+export interface CompetitorFindingRow { region: string; competitor: string; item: string; price: number | null; promo: string | null
+  kind: string; ourProduct: string | null; url: string; date: string | null; foundAt?: number }
+export interface CompetitorState {
+  lists: Record<string, { name: string; source: string; removed?: boolean }[]>; regions: string[]
+  perRegion: Record<string, { name: string; source: string }[]>
+  runs: Record<string, { at: number; reason: string; status: string; found?: number; dropped?: number; error?: string; newCompetitors?: string[] }>
+  running: string[]; findings: CompetitorFindingRow[]; hermes: boolean
+}
+/** M7c programs */
+export interface ProgramItem {
+  id: string; problemId: string; problemTitle: string; kind: string; kindLabel: string; title: string; region: string | null
+  status: 'usulan' | 'dipilih' | 'tidak dipilih' | 'ditolak' | 'kedaluwarsa' | 'berjalan' | 'melenceng' | 'tercapai' | 'tidak tercapai'
+  rank: number; createdAt: number
+  tracking?: { progressPct?: number | null; actual?: number; target?: number; baseline?: number | null; unit?: string; dataTo?: string | null
+    dataDays?: number; note?: string; final?: boolean; achieved?: boolean; at: number }
+  goal: { metric: string; baseline: number | null; target: number | null; text: string }
+  actions: string[]; start: string; end: string; durationDays: number
+  cost: { items: { item: string; qty: number; unitPrice: number; total: number; source: string }[]; total: number }
+  projection: { baselineDaily: number; extraOmset: number; marginPct: number; extraGrossProfit: number; saving: number; benefit: number
+    net: number; roiPct: number | null; breakEvenDays: number | null }
+  feasible: boolean; flags: string[]; assumptions: { text: string; source: string }[]; competitors?: CompetitorFindingRow[]
+  decision?: { decision: string; notes: string; by: string; at: number }
+}
+export interface ProgramProposal { id: string; programId: string; problemId: string; reason: string; status: 'open' | 'diterima' | 'ditolak'
+  action: 'tambah_alternatif' | 'perpanjang' | 'susun_ulang'; text: string; altId?: string; days?: number; createdAt: number }
+export interface ProgramPattern { id: string; programId: string; kind: string; kindLabel: string; problemKind: string; region: string | null
+  upliftPct: number | null; cost: number; relapses: number; title: string; at: number }
+export interface ProgramsState { programs: ProgramItem[]; params: Record<string, number>; paramLabels: Record<string, string>; kinds: Record<string, string>
+  proposals?: ProgramProposal[]; patterns?: ProgramPattern[] }
+export interface DataNeed { no: number; key: string; label: string; priority: 'A' | 'B' | 'C'; unlocks: string; status: 'ada' | 'sebagian' | 'belum'; detail: string; how: string; template?: string | null }
+export interface DataNeeds { items: DataNeed[]; open: number; openA: number; asOf: string }
 /** M6e PDCA */
 export interface PlanPdca {
   at: number; status: 'dievaluasi' | 'menunggu_data'; final?: boolean; missing?: string
@@ -282,7 +332,10 @@ export interface ApprovalCard {
   targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
 }
 export type OfficeEvent =
-  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState }
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState }
+  | { type: 'competitors.updated'; competitors: CompetitorState }
+  | { type: 'programs.updated'; programs: ProgramsState }
+  | { type: 'problems.updated'; analyst: AnalystState }
   | { type: 'pdca.updated'; pdca: PdcaState }
   | { type: 'design.updated'; style: DesignStyle }
   | { type: 'readiness.updated'; readiness: Readiness }

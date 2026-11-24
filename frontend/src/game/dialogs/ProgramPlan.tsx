@@ -4,6 +4,7 @@ import { officeClient } from '@/services/officeClient'
 import type { PlanCampaign, ProgramPlan } from '../types'
 import { CampaignReview, PlanQueue, STATUS, useQueue } from './PlanQueue'
 import { PdcaPanel } from './PdcaPanel'
+import { ProblemsPanel } from './ProblemsPanel'
 import { cn } from '@/lib/utils'
 
 /** M6b · Papan Strategi: Rencana Program per wilayah (Scout per produk + kampanye ber-SKU & outlet). */
@@ -22,8 +23,9 @@ const OBJ: Record<string, { label: string; cls: string }> = {
   reactivation: { label: '🔄 Reaktivasi', cls: 'obj-react' },
 }
 
-export function ProgramPlanDialog({ manual, initialView = 'plan' }: { manual?: ReactNode; initialView?: 'plan' | 'queue' | 'pdca' }) {
-  const [view, setView] = useState<'plan' | 'queue' | 'pdca'>(initialView)
+export function ProgramPlanDialog({ manual, initialView = 'plan' }: { manual?: ReactNode; initialView?: 'problems' | 'plan' | 'queue' | 'pdca' }) {
+  const [view, setView] = useState<'problems' | 'plan' | 'queue' | 'pdca'>(initialView)
+  const activeProblems = useOffice(s => (s.analyst?.problems ?? []).filter(p => p.status === 'aktif' && p.severity !== 'info').length)
   const openProps = useOffice(s => (s.pdca?.proposals ?? []).filter(p => p.status === 'open').length)
   const waiting = useQueue().filter(c => c.status === 'menunggu_bos').length
   const plans = useOffice(s => s.plans)
@@ -48,13 +50,14 @@ export function ProgramPlanDialog({ manual, initialView = 'plan' }: { manual?: R
 
   return (
     <div className="dialog-body plan-dialog">
-      <h2 className="dialog-title"><span>{view === 'plan' ? '📋' : view === 'queue' ? '🗂' : '📈'}</span> {view === 'plan' ? 'PAPAN STRATEGI · Rencana Program' : view === 'queue' ? 'BAKI PERSETUJUAN BOS · per kampanye' : 'WAR ROOM · PDCA Rencana Program'}</h2>
+      <h2 className="dialog-title"><span>{view === 'problems' ? '🩺' : view === 'plan' ? '📋' : view === 'queue' ? '🗂' : '📈'}</span> {view === 'problems' ? 'ANALIS · Masalah dari data perusahaan' : view === 'plan' ? 'PAPAN STRATEGI · Rencana Program' : view === 'queue' ? 'BAKI PERSETUJUAN BOS · per kampanye' : 'WAR ROOM · PDCA Rencana Program'}</h2>
       <div className="pixel-tabs">
+        <button className={cn(view === 'problems' && 'active')} onClick={() => setView('problems')}>Masalah{activeProblems ? ` (${activeProblems})` : ''}</button>
         <button className={cn(view === 'plan' && 'active')} onClick={() => setView('plan')}>Rencana per wilayah</button>
         <button className={cn(view === 'queue' && 'active')} onClick={() => setView('queue')}>Antrean Bos{waiting ? ` (${waiting})` : ''}</button>
         <button className={cn(view === 'pdca' && 'active')} onClick={() => setView('pdca')}>PDCA &amp; Pola{openProps ? ` (${openProps})` : ''}</button>
       </div>
-      {view === 'pdca' ? <PdcaPanel /> : view === 'queue' ? <PlanQueue /> : <>
+      {view === 'problems' ? <ProblemsPanel /> : view === 'pdca' ? <PdcaPanel /> : view === 'queue' ? <PlanQueue /> : <>
       <p className="muted" style={{ marginTop: 0 }}>Siklus riset berjalan per wilayah begitu datanya cukup: Data menganalisis penjualan → Scout meriset
         kompetitor per produk → Strategi menyusun kampanye ber-SKU &amp; outlet untuk horizon 3–12 bulan. Kampanye lalu menunggu Finance.</p>
 

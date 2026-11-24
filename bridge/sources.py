@@ -57,9 +57,12 @@ class Sources:
         t.add_done_callback(self._jobs.discard)
 
     async def shutdown(self) -> None:
-        for t in list(self._jobs):
-            t.cancel()
-        await asyncio.gather(*self._jobs, return_exceptions=True)
+        # background jobs (OCR, readiness → analyst → programs) run SQLite in threads: let them finish first
+        if self._jobs:
+            _, late = await asyncio.wait(list(self._jobs), timeout=30)
+            for t in late:
+                t.cancel()
+            await asyncio.gather(*late, return_exceptions=True)
 
     async def _save(self, src: dict[str, Any]) -> dict[str, Any]:
         self.store.save_source(src)
@@ -116,6 +119,11 @@ class Sources:
             src.update(status="connected", lastSync=time.time(), lastError=None, rows=len(records),
                        columns=cols, preview=records[:5], mapping=norm["mapping"], missing=norm["missing"],
                        schemaAccuracy=norm["schemaAccuracy"], items=norm["items"])
+            if self.shelver:                       # M7b: PnL / target / stock pulled from an API go onto the shelves
+                filed = await asyncio.to_thread(self.shelver.shelve_records, sid, src["name"], records)
+                if filed:
+                    src.update(classification=[{"sheet": src["name"], **filed}], warnings=filed["warnings"],
+                               shelfSummary=filed["shelves"])
             await self.emit({"type": "data.ingested", "source": src["name"]})
             await self.emit({"type": "log", "tone": "ok",
                              "text": f"ingest_api  {src['name']} · {len(records)} baris · skema {norm['schemaAccuracy']:g}% ({reason})"})
@@ -125,6 +133,8 @@ class Sources:
         pub = await self._save(src)
         if src["status"] == "connected" and self.triggers:
             await self.triggers.on_api_ingest(src)
+            if src.get("shelfSummary"):
+                await self.triggers.on_data_changed(src)
         return pub
 
     async def webhook(self, sid: str, secret: str, payload: Any) -> dict[str, Any]:

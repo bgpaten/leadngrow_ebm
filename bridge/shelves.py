@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS promo_target (promo_id TEXT, region TEXT, outlet TEXT
 CREATE TABLE IF NOT EXISTS promo_budget (promo_id TEXT, region TEXT, category TEXT, item TEXT, qty REAL, price REAL,
   total REAL, source_id TEXT, sheet TEXT, row_no INTEGER);
 CREATE TABLE IF NOT EXISTS sales_stage (source_id TEXT, date TEXT, outlet TEXT, area TEXT, channel TEXT, product TEXT,
-  category TEXT, qty REAL, sales REAL, discount REAL, subtotal REAL, cogs REAL);
+  category TEXT, qty REAL, sales REAL, discount REAL, subtotal REAL, cogs REAL, rcpt TEXT, hour INTEGER);
+CREATE TABLE IF NOT EXISTS sales_hourly (date TEXT, outlet TEXT, channel TEXT, hour INTEGER, receipts INTEGER, sales REAL,
+  source_id TEXT, PRIMARY KEY (date, outlet, channel, hour, source_id));
 CREATE TABLE IF NOT EXISTS sales_daily (date TEXT, outlet TEXT, area TEXT, channel TEXT, product TEXT, category TEXT,
   qty REAL, sales REAL, discount REAL, subtotal REAL, cogs REAL, lines INTEGER, promo_lines INTEGER, source_id TEXT,
   promo_qty REAL, promo_subtotal REAL,
@@ -66,12 +68,19 @@ CREATE INDEX IF NOT EXISTS ix_social_date ON social_insight(date);
 CREATE INDEX IF NOT EXISTS ix_sales_daily_do ON sales_daily(date, outlet);
 CREATE TABLE IF NOT EXISTS sales_cover (date TEXT, outlet TEXT, source_id TEXT, seq REAL, PRIMARY KEY (date, outlet, source_id));
 CREATE INDEX IF NOT EXISTS ix_sales_cover ON sales_cover(date, outlet, seq);
+CREATE VIEW IF NOT EXISTS sales_hourly_effective AS
+  SELECT h.* FROM sales_hourly h WHERE h.source_id =
+    (SELECT c.source_id FROM sales_cover c WHERE c.date = h.date AND c.outlet = h.outlet ORDER BY c.seq DESC LIMIT 1);
 CREATE VIEW IF NOT EXISTS sales_effective AS
   SELECT d.* FROM sales_daily d WHERE d.source_id =
     (SELECT c.source_id FROM sales_cover c WHERE c.date = d.date AND c.outlet = d.outlet ORDER BY c.seq DESC LIMIT 1);
 """
 
 SHELVES: dict[str, str] = {
+    "pnl_outlet": "Operasional · PnL simulasi per outlet",
+    "target_monthly": "Operasional · Target bulanan",
+    "stock_snapshot": "Operasional · Stok akhir resto & gudang",
+    "stock_move": "Operasional · Mutasi stok",
     "social_insight": "Sosmed · Insight (ekspor Meta/TikTok)",
     "master_region": "Master · Wilayah",
     "master_outlet": "Master · Outlet",
@@ -86,8 +95,10 @@ SHELVES: dict[str, str] = {
     "sales_daily": "Penjualan · Ringkasan harian",
 }
 PER_SOURCE = ["price_region", "recipe", "promo_form", "promo_package", "promo_target", "promo_target_summary",
-              "promo_budget", "sales_stage", "sales_daily", "sales_cover", "social_insight"]
+              "promo_budget", "sales_stage", "sales_daily", "sales_cover", "sales_hourly", "pnl_outlet", "target_monthly", "stock_snapshot", "stock_move", "social_insight"]
 PB1 = 0.10
+STAGE_INSERT = ("INSERT INTO sales_stage(source_id, date, outlet, area, channel, product, category, qty, sales, discount, "
+                "subtotal, cogs, rcpt, hour) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
 SLASH = 0.30
 EXCEL_EPOCH = datetime(1899, 12, 30)
 
@@ -129,6 +140,15 @@ def to_date(v: Any) -> str | None:
     return None
 
 
+def to_hour(v: Any) -> int | None:
+    """Hour of day from an Excel serial with time (46327.0969 -> 2) or 'YYYY-MM-DD HH:MM[:SS]'."""
+    n = num(v) if not isinstance(v, str) or re.fullmatch(r"\s*\d+(\.\d+)?\s*", v or "") else None
+    if n is not None and 20000 < n < 80000:
+        return min(23, int((n - math.floor(n)) * 24 + 1e-9))
+    m = re.search(r"[ T](\d{1,2}):\d{2}", str(v or ""))
+    return int(m.group(1)) % 24 if m else None
+
+
 def region_of(sheet: str) -> str:
     r = re.sub(r"^(cogs|promo|target|budget|bugdet)\s*", "", sheet.strip(), flags=re.I).strip()
     return r.capitalize() if r.isupper() and len(r) > 4 else r
@@ -160,6 +180,10 @@ LEGACY_RE = re.compile(r"\bSBA\b|sultan\s*adam", re.I)
 
 
 def classify(info: dict[str, Any]) -> str:
+    from .opsdata import classify_cols
+    ops = classify_cols(list(info.get("columns") or []))
+    if ops:
+        return ops                  # M7b: pnl / target / stock_snapshot / stock_move
     cols = {norm(c) for c in info.get("columns") or []}
     head = " | ".join(norm(c) for row in info.get("rawHead") or [] for c in row if c not in (None, ""))
     if {"produk", "qty", "sales"} <= cols and any(c.startswith("tanggal") or c == "date" for c in cols):
@@ -185,12 +209,18 @@ class Shelver:
     def __init__(self, store: Store, bigdata: Any):
         self.store = store
         self.bd = bigdata
+        from .opsdata import SCHEMA as OPS_SCHEMA
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
+            store._conn.executescript(OPS_SCHEMA)
             have = {r[1] for r in store._conn.execute("PRAGMA table_info(sales_daily)")}
             for col in ("promo_qty", "promo_subtotal"):        # M6e: archives shelved before PDCA existed
                 if col not in have:
                     store._conn.execute(f"ALTER TABLE sales_daily ADD COLUMN {col} REAL")
+            stage = {r[1] for r in store._conn.execute("PRAGMA table_info(sales_stage)")}
+            for col, typ in (("rcpt", "TEXT"), ("hour", "INTEGER")):  # M7a: receipts & hour of day
+                if col not in stage:
+                    store._conn.execute(f"ALTER TABLE sales_stage ADD COLUMN {col} {typ}")
 
     # -- generic access for the API ---------------------------------------------------
     def summary(self) -> list[dict[str, Any]]:
@@ -252,6 +282,8 @@ class Shelver:
                     res["shelves"], w = self._promo_target(sid, key, region)
                 elif kind == "promo_budget":
                     res["shelves"], w = self._promo_budget(sid, key, region)
+                elif kind in ("pnl", "target", "stock_snapshot", "stock_move"):
+                    res["shelves"], w = self._ops(sid, key, kind)
                 elif kind == "social_insight":
                     res["shelves"], w = self._social(sid, key)
                 elif kind == "hpp_list":
@@ -350,6 +382,30 @@ class Shelver:
         if tagged:
             w.append(f"{tagged} produk di sheet '{sheet}' berlabel '(SUMBAR)' padahal wilayah {region} — perlu dicek.")
         return {"recipe": len(recipe), "price_region": len(prices), "master_product": len(products)}, w
+
+    # -- M7b operational data (PnL, target, stock) ---------------------------------------
+    def _ops(self, sid: str, sheet: str, kind: str) -> tuple[dict[str, int], list[str]]:
+        from .opsdata import parse
+        info = next(sh for sh in self.store.get_source(sid)["sheets"] if sh.get("key", sh.get("name")) == sheet)
+        table, rows, w = parse(kind, self.bd.iter_data_rows(sid, sheet), info["columns"], sid, sheet,
+                               int(info["headerRow"]))
+        if rows:
+            self._exec_many(f"INSERT INTO {table} VALUES({','.join('?' * len(rows[0]))})", rows)
+        return {table: len(rows)}, w
+
+    def shelve_records(self, sid: str, name: str, records: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """API source (JSON records): file PnL / target / stock rows onto the same shelves. Replaces what this
+        source filed before (each sync is a full pull). None when the records are not operational data."""
+        from .opsdata import classify_cols, parse
+        cols = sorted({k for r in records[:200] for k in r})
+        kind = classify_cols(cols)
+        if not kind:
+            return None
+        self.purge(sid)
+        table, rows, w = parse(kind, records, cols, sid, name, 0)
+        if rows:
+            self._exec_many(f"INSERT INTO {table} VALUES({','.join('?' * len(rows[0]))})", rows)
+        return {"type": kind, "shelves": {table: len(rows)}, "warnings": w}
 
     # -- Social insight export (Meta / TikTok) ------------------------------------------
     def _social(self, sid: str, sheet: str) -> tuple[dict[str, int], list[str]]:
@@ -635,7 +691,10 @@ class Shelver:
             "date": ("TanggalOperasional", "TanggalTransaksi", "Tanggal", "Date"), "outlet": ("Outlet",),
             "area": ("Area",), "channel": ("JenisTransaksi", "Channel", "Kanal"), "product": ("Produk", "Product"),
             "category": ("Kategori", "Category"), "qty": ("Qty",), "sales": ("Sales",), "discount": ("Discount", "Diskon"),
-            "subtotal": ("Subtotal",), "cogs": ("COGS", "HPP")}.items()}
+            "subtotal": ("Subtotal",), "cogs": ("COGS", "HPP"), "ts": ("TanggalTransaksi", "Waktu Transaksi", "Jam"),
+            "cashier": ("Kasir", "Cashier")}.items()}
+        if c["ts"] == c["date"]:
+            c["ts"] = None
         conn = sqlite3.connect(self.store.path, check_same_thread=False)
         bad, batch, staged = 0, [], 0
         try:
@@ -650,14 +709,17 @@ class Shelver:
                               str(r.get(c["channel"]) or "").strip() or "-", product,
                               str(r.get(c["category"]) or "").strip() or None,
                               num(r.get(c["qty"])) or 0, num(r.get(c["sales"])) or 0, num(r.get(c["discount"])) or 0,
-                              num(r.get(c["subtotal"])) or 0, num(r.get(c["cogs"])) or 0))
+                              num(r.get(c["subtotal"])) or 0, num(r.get(c["cogs"])) or 0,
+                              # one receipt = outlet + exact transaction time + cashier (WIT has no receipt number)
+                              f"{r.get(c['ts'])}|{r.get(c['cashier']) or ''}" if c["ts"] and r.get(c["ts"]) not in (None, "") else None,
+                              to_hour(r.get(c["ts"])) if c["ts"] else None))
                 if len(batch) >= 5000:
-                    conn.executemany("INSERT INTO sales_stage VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", batch)
+                    conn.executemany(STAGE_INSERT, batch)
                     conn.commit()
                     staged += len(batch)
                     batch = []
             if batch:
-                conn.executemany("INSERT INTO sales_stage VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", batch)
+                conn.executemany(STAGE_INSERT, batch)
                 conn.commit()
                 staged += len(batch)
         finally:
@@ -675,6 +737,10 @@ class Shelver:
                        SUM(subtotal), SUM(cogs), COUNT(*), SUM(CASE WHEN discount > 0 THEN 1 ELSE 0 END), source_id,
                        SUM(CASE WHEN discount > 0 THEN qty ELSE 0 END), SUM(CASE WHEN discount > 0 THEN subtotal ELSE 0 END)
                 FROM sales_stage WHERE source_id=? GROUP BY date, outlet, channel, product""", (sid,))
+            conn.execute("""
+                INSERT INTO sales_hourly(date, outlet, channel, hour, receipts, sales, source_id)
+                SELECT date, outlet, channel, hour, COUNT(DISTINCT rcpt), SUM(sales), source_id FROM sales_stage
+                WHERE source_id=? AND hour IS NOT NULL GROUP BY date, outlet, channel, hour""", (sid,))
             # latest upload wins for any date+outlet it covers (see the sales_effective view)
             conn.execute("INSERT OR REPLACE INTO sales_cover SELECT DISTINCT date, outlet, source_id, ? FROM sales_daily "
                          "WHERE source_id=?", (time.time(), sid))

@@ -110,4 +110,7 @@ class Store:
         return [json.loads(r[0]) for r in reversed(rows)]
 
     def close(self) -> None:
-        self._conn.close()
+        # Take the lock: closing while another thread is inside an execute() on this connection crashes the process
+        # (access violation) instead of raising. Afterwards late callers get a normal sqlite3.ProgrammingError.
+        with self._lock:
+            self._conn.close()

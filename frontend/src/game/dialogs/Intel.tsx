@@ -1,9 +1,25 @@
 import { useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
+import { CompetitorPanel } from './CompetitorPanel'
 
 /** Tahap 2 — Menara Pengamat: market & competitor scan through Hermes web search. */
 export function IntelDialog() {
+  const [tab, setTab] = useState<'watch' | 'scan'>(OFFICE_MODE === 'bridge' ? 'watch' : 'scan')
+  if (OFFICE_MODE !== 'bridge') return <FreeScan />
+  return (
+    <div className="dialog-body">
+      <h2 className="dialog-title"><span>📡</span> MENARA PENGAMAT · Kompetitor</h2>
+      <div className="pixel-tabs">
+        <button className={tab === 'watch' ? 'active' : ''} onClick={() => setTab('watch')}>Pantau kompetitor per wilayah</button>
+        <button className={tab === 'scan' ? 'active' : ''} onClick={() => setTab('scan')}>Scan bebas</button>
+      </div>
+      {tab === 'watch' ? <CompetitorPanel /> : <FreeScan embedded />}
+    </div>
+  )
+}
+
+function FreeScan({ embedded = false }: { embedded?: boolean }) {
   const intel = useOffice(s => s.intel)
   const [query, setQuery] = useState(intel?.query ?? 'promo kopi susu & minuman kemasan')
   const [busy, setBusy] = useState(false)
@@ -14,8 +30,8 @@ export function IntelDialog() {
   }
   const age = intel ? Math.round((Date.now() / 1000 - intel.at) / 60) : null
   return (
-    <div className="dialog-body">
-      <h2 className="dialog-title"><span>📡</span> MENARA PENGAMAT · Cek Ombak Eksternal (Tahap 2)</h2>
+    <div className={embedded ? 'tab-pane' : 'dialog-body'}>
+      {!embedded && <h2 className="dialog-title"><span>📡</span> MENARA PENGAMAT · Cek Ombak Eksternal (Tahap 2)</h2>}
       <div className="flex gap-2 items-center mb-2">
         <input className="pixel-input" value={query} onChange={e => setQuery(e.target.value)} maxLength={200} aria-label="Topik scan" />
         <button className="pixel-btn primary" disabled={busy || !query.trim()} onClick={scan}>{busy ? '⏳ Scout mencari…' : '🔍 Scan Web'}</button>

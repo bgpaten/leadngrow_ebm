@@ -90,6 +90,13 @@ export function CampaignReview({ c }: { c: PlanCampaign }) {
       {c.hook && <i className="muted">“{c.hook}”</i>}
       {!f ? <p className="muted">Finance belum menghitung kampanye ini.</p> : <FinanceReport f={f} />}
       {c.design ? <BannerRow c={c} compact /> : c.status === 'menunggu_bos' && <small className="muted">🎨 Desainer sedang menyiapkan banner…</small>}
+      {f?.package && (
+        <div className="report-links">
+          <a className="pixel-btn small" href={`/bridge/reports/campaign/${encodeURIComponent(c.id)}.pdf`}>⬇ PDF</a>
+          <a className="pixel-btn small" href={`/bridge/reports/campaign/${encodeURIComponent(c.id)}.xlsx`}>⬇ Excel (Promo · Target · Budget)</a>
+          <small className="muted">formulir pengajuan promo, format perusahaan</small>
+        </div>
+      )}
       {(c.pdca || c.status === 'disetujui') && <PdcaCard c={c} />}
       <details><summary>Alasan Strategi</summary><ul className="plan-notes">{c.rationale.map((r, i) => <li key={i}>{r}</li>)}</ul></details>
       {c.decision && (

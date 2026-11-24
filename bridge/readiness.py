@@ -93,6 +93,7 @@ class Readiness:
         self.finance: Any = None    # M6c: re-runs campaigns waiting for data (e.g. HPP uploaded)
         self.design: Any = None     # M6d: asks for company design references when campaigns need banners
         self.pdca: Any = None       # M6e: evaluates finished campaigns whenever sales arrive
+        self.analyst: Any = None    # M7a: re-scans the archive for problems after every change
 
     # -------------------------------------------------------------- assignments
     def assignments(self) -> dict[str, dict[str, str]]:
@@ -147,6 +148,14 @@ class Readiness:
             k = okey(outlet)
             return asg["outlets"].get(k) or by_name.get(k) or asg["areas"].get(okey(area_of.get(k)))
         return region_for, area_of
+
+    def outlet_regions(self) -> dict[str, str | None]:
+        """Every outlet name in the sales shelves -> its region (None = not assigned yet)."""
+        with self.store._lock:
+            master = self.store._conn.execute("SELECT name, region, area FROM master_outlet").fetchall()
+            names = [r[0] for r in self.store._conn.execute("SELECT DISTINCT outlet FROM sales_cover").fetchall()]
+        region_for, _ = self._mapper(master, self.assignments())
+        return {n: region_for(n) for n in names}
 
     def sales_outlets(self, region: str) -> list[str]:
         """Outlet names exactly as they appear in the sales shelves, for one region (used by M6b research)."""
@@ -383,6 +392,11 @@ class Readiness:
                 await self.finance.refresh()
             except Exception:  # noqa: BLE001 — finance must never break the gate
                 log.exception("finance refresh failed")
+        if self.analyst:
+            try:
+                await self.analyst.run(reason or "data")
+            except Exception:  # noqa: BLE001 — the analyst must never break the gate
+                log.exception("analyst run failed")
         new = [x for x in state["requests"] if x["status"] == "open" and x["id"] not in open_before]
         for x in new:
             await self.emit({"type": "log", "tone": "warn", "text": f"permintaan data  {x['text']}"})

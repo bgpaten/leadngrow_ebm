@@ -1,6 +1,6 @@
 import { useOffice } from '@/game/store'
 import { runSimulation, resolveApproval, startCampaignFromInput } from '@/game/simulation'
-import type { BridgeHealth, CampaignDraft, DesignState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
+import type { BridgeHealth, CampaignDraft, AnalystState, CompetitorState, DesignState, ProgramsState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
 import { hermesClient, onHermesEvent } from './hermesClient'
 
 /**
@@ -261,6 +261,43 @@ export const officeClient = {
 
   async regenDesign(cid: string) {
     return post<unknown>(`/bridge/plan-campaigns/${encodeURIComponent(cid)}/design`, {})
+  },
+
+  async runAnalyst() {
+    const st = await post<AnalystState>('/bridge/problems/run', {})
+    useOffice.setState({ analyst: st })
+  },
+
+  async editCompetitors(region: string, add: string[], remove: string[]) {
+    const st = await post<CompetitorState>('/bridge/competitors', { region, add, remove }, 'PUT')
+    useOffice.setState({ competitors: st })
+  },
+
+  async runCompetitorResearch(region: string, force = false) {
+    return post<unknown>('/bridge/competitors/research', { region, force })
+  },
+
+  async decideProgramProposal(id: string, accept: boolean) {
+    return post<unknown>(`/bridge/program-proposals/${encodeURIComponent(id)}/decision`, { accept })
+  },
+
+  async decideProgram(id: string, decision: 'choose' | 'reject', notes = '') {
+    return post<unknown>(`/bridge/programs/${encodeURIComponent(id)}/decision`, { decision, notes })
+  },
+
+  async setProgramParams(params: Record<string, number>) {
+    const st = await post<ProgramsState>('/bridge/programs/params', { params }, 'PUT')
+    useOffice.setState({ programs: st })
+  },
+
+  async setSickStandard(standard: Record<string, number>) {
+    const st = await post<AnalystState>('/bridge/standards/sick', { standard }, 'PUT')
+    useOffice.setState({ analyst: st })
+  },
+
+  async setAnalystRules(rules: Record<string, number>) {
+    const st = await post<AnalystState>('/bridge/analyst/rules', { rules }, 'PUT')
+    useOffice.setState({ analyst: st })
   },
 
   async setPdcaStandard(patch: Record<string, number>) {

@@ -213,6 +213,10 @@ jumlah hari, dan outlet. Klik sebuah rak untuk melihat isinya: kotak **Cari** (p
 **Wilayah**, dan kolom *asal* (sheet · baris) untuk menelusuri ke berkas aslinya.
 
 ### 7.2c Tab 5 · Kecukupan data & Permintaan Data
+**Data yang dibutuhkan sistem** (paling atas): 16 jenis data yang dibutuhkan untuk mendeteksi masalah (A), merancang &
+menghitung program (B), dan laporan/materi (C), lengkap dengan kondisi sekarang dan bentuk yang diminta. Statusnya
+dihitung otomatis dari arsip. Klik **⬇ Unduh daftar** untuk meneruskannya ke tim (CSV, bisa dibuka di Excel).
+
 Siklus riset (Scout → Strategi → Finance → Desain → Bos) berjalan **per wilayah** dan baru mulai bila data wilayah
 itu cukup. Kartu tiap wilayah menampilkan checklist:
 
@@ -269,6 +273,61 @@ Riwayat semua koneksi dan upload: status, jumlah baris, waktu, dan siapa pengung
 ## 8. Rencana Program & kampanye manual — Papan Strategi
 
 Klik **papan tulis** di Ruang Strategi.
+
+### 8.0 Masalah (Analis)
+Tab pertama Papan Strategi, **Masalah**, berisi masalah yang ditemukan Analis dari data penjualan — diperbarui setiap
+ada data baru dan setiap jam:
+
+| Jenis | Kapan muncul (default, bisa diubah Bos di *Aturan deteksi*) |
+|---|---|
+| Omset turun (outlet / wilayah) | rata-rata omset harian 7 hari data terakhir turun > 10% (outlet) / > 5% (wilayah) dibanding 28 hari sebelumnya |
+| Penjualan online turun | GoFood/Grab/Shopee suatu wilayah turun > 15% |
+| Produk melemah | produk (pangsa ≥ 1%) turun 20 poin lebih buruk dari wilayahnya |
+| Produk baru belum naik | dijual ≥ 2 minggu, pangsa masih < 0,3% |
+| Peluang momen | momen besar (Ramadan, Tahun Baru, 12.12, …) dalam 45 hari |
+
+Setiap kartu menunjukkan **bukti angka** (periode, sebelum → sesudah, dampak per hari) dan, untuk outlet,
+**diagnosis**: apakah yang turun jumlah transaksi atau nilai per transaksi, jam mana yang paling turun, kanal mana,
+dan produk apa penyumbang penurunan terbesar. Masalah yang hilang ditandai *selesai*; bila muncul lagi ditandai
+**kambuh**. Program untuk tiap masalah menyusul (M7c).
+
+Begitu data operasional diunggah (template tersedia di Pusat Data → Kecukupan → *Data yang dibutuhkan sistem*), Analis
+juga mendeteksi:
+
+| Jenis | Data | Kapan muncul |
+|---|---|---|
+| **Resto sakit** | PnL simulasi | salah satu dari 4 sisi di luar standar: omset (di bawah target / turun), COGS % omset, expense % omset, net profit (rugi / margin rendah). Kartu menampilkan keempat sisi dan arah programnya |
+| **Proyeksi target akhir bulan** | penjualan + target bulanan | omset sejauh ini + perkiraan sisa bulan (pola hari dalam minggu) di bawah target; tampil kebutuhan omset per hari |
+| **Stok menumpuk** | stok akhir (+ mutasi) | persediaan lebih dari 14 hari (resto) / 30 hari (gudang), atau akan kedaluwarsa sebelum terpakai |
+
+**Usulan program.** Setiap kartu masalah memuat 1–3 alternatif program (promo paket, event lokal, kampanye lokal/KOL,
+aktivasi GoFood/Grab/Shopee, promo jam sepi, efisiensi operasional, kontrol bahan, penghabis stok, transfer stok) yang
+dipilih sesuai penyebab masalahnya. Tiap alternatif berisi **tujuan terukur**, aksi, jadwal, rincian biaya, dan proyeksi
+(tambahan omset, manfaat, biaya, bersih, ROI, balik modal). Label sumber di setiap angka: **arsip** (data perusahaan,
+mis. harga poster dari sheet Budget), **asumsi** (nilai awal yang bisa diubah Bos di *Asumsi perhitungan program*), atau
+**diubah Bos**. Program yang biayanya melebihi batas kelayakan diberi peringatan ⚠. Bos klik **✓ Pilih program ini**
+(alternatif lain otomatis "tidak dipilih") atau **✕ Tolak**.
+
+**Pengawalan program.** Program yang sudah dipilih dipantau otomatis setiap ada data baru (bagian *Program terpilih &
+pengawalannya* di tab Masalah): status *dipilih → berjalan → tercapai / tidak tercapai*, bilah progres (sekarang vs
+tujuan), dan tanggal data terakhir. Bila setelah ≥ 3 hari data progresnya di bawah 50%, program ditandai **melenceng** dan
+muncul **usulan pembaruan** (menjalankan alternatif lain yang menguntungkan, atau memperpanjang program) untuk diterima
+atau ditolak Bos. Program yang **tercapai** disimpan sebagai *pola*: hasil nyatanya dipakai menggantikan angka asumsi pada
+perhitungan program berikutnya (label sumber **pola**). Program yang tidak tercapai tetap tercatat, dan bila masalahnya
+masih ada, Analis menyusun usulan baru.
+
+**Laporan yang bisa diunduh.** Setiap kartu program punya tombol **⬇ PDF** dan **⬇ Excel** berisi *formulir pengajuan
+program* (masalah & bukti, diagnosis, kompetitor, alternatif, program, perhitungan dengan sumber angka, pemantauan,
+kolom tanda tangan). Kampanye promo di Baki Persetujuan juga punya **⬇ PDF / ⬇ Excel** berupa *formulir pengajuan promo*
+dengan kolom seperti formulir perusahaan; Excel-nya berisi sheet Promo, Target, dan Budget. Nama pemohon dan kolom tanda
+tangan diambil dari formulir promo perusahaan di arsip.
+
+**Standar resto sakit** diatur Bos di bagian *Standar resto sakit (4 sisi)*. Sebelum ditetapkan, sistem memakai nilai
+awal sementara dan menuliskannya di setiap kartu. Data PnL/target/stok juga bisa ditarik lewat **Integrasi API**
+asalkan nama kolomnya sama dengan template.
+
+Diagnosis jam & transaksi butuh kolom *TanggalTransaksi* dan *Kasir* di laporan penjualan (format WIT). Laporan yang
+diunggah sebelum fitur ini perlu diunggah ulang.
 
 ### 8.1 Rencana Program per wilayah (otomatis)
 Begitu sebuah wilayah lolos gerbang kecukupan (bab 7.2c), siklus riset berjalan sendiri. Agent Data, Scout,
@@ -423,6 +482,21 @@ Tab **KALENDER** atau kalender dinding di Ruang Strategi.
 ---
 
 ## 13. Menara Pengamat — intel pasar
+
+### 13.0 Pantau kompetitor per wilayah
+Klik monitor di Menara Pengamat → tab **Pantau kompetitor per wilayah**.
+- **Daftar kompetitor** per wilayah: daftar awal (Sabana, D'Kriuk, McDonald's, KFC) + tambahan Bos (**＋ wilayah ini** atau
+  **＋ semua wilayah**) + kompetitor lokal yang **ditemukan Scout**. Klik ✕ untuk menghapus (kompetitor nasional hanya
+  disembunyikan di wilayah itu).
+- **Riset** berjalan otomatis saat Analis menemukan masalah tinggi/sedang baru di wilayah itu, atau saat Bos klik **🔍 Riset
+  sekarang**. Paling sering sekali sehari per wilayah karena memakai mesin AI berbayar. Butuh Hermes aktif.
+- **Temuan**: menu/paket, harga, promo, produk D'Besto yang disaingi, tanggal, dan tautan sumber. Temuan tanpa sumber atau
+  lebih tua dari 60 hari dibuang.
+- Promo kompetitor yang terbit ≤ 14 hari muncul sebagai masalah **Promo kompetitor** di tab Masalah, lengkap dengan usulan
+  program tandingan. Usulan program lain di wilayah itu juga menampilkan konteks kompetitornya.
+
+### 13.1 Scan bebas (fitur lama)
+
 
 Klik dinding monitor di Menara Pengamat.
 1. Ketik topik (mis. *promo kopi susu & minuman kemasan*), klik **🔍 Scan Web**.

@@ -3,6 +3,7 @@ import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
 import type { HppNeed, Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
 import { cn } from '@/lib/utils'
+import { DataNeedsTable } from './ProblemsPanel'
 
 /**
  * PRD §4.1 — Pusat Pengelolaan Data & API (opened from the Arsip Data room).
@@ -335,6 +336,8 @@ function ReadinessTab() {
       </div>
       <small className="muted">Dievaluasi {fmtTime(rd.evaluatedAt)} · penjualan di arsip: {fmtDay(rd.salesFrom)} – {fmtDay(rd.salesTo)}</small>
       {error && <p className="text-red-400">⚠ {error}</p>}
+
+      <DataNeedsTable />
 
       <h4 className="section-title">Permintaan Data ({open.length})</h4>
       {open.length === 0 ? <p className="muted">{rd.regions.length > 0 && rd.regions.every(r => r.ready)

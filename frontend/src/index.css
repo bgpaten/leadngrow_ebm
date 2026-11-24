@@ -533,3 +533,38 @@ small.full { width: 100%; }
 .plan-table tr.sick td { color: #fca5a5; }
 .std-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; align-items: end; font-size: 11.5px; }
 .std-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+
+/* M7a · Analis & kebutuhan data */
+.sev-low { background: #1e3a8a; color: #bfdbfe; } .sev-info { background: #374151; color: #e5e7eb; }
+.problem-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.problem-card { background: #0b0f17; border: 1px solid var(--line); border-left: 3px solid #60a5fa; border-radius: 8px; padding: 6px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.problem-card.sev-tinggi { border-left-color: #ef4444; } .problem-card.sev-sedang { border-left-color: #f59e0b; } .problem-card.sev-info { border-left-color: #9ca3af; }
+.problem-card.done { opacity: .6; }
+.problem-card header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.needs-table td { vertical-align: top; } .needs-table td:nth-child(5), .needs-table td:nth-child(7) { color: var(--muted); }
+.problem-card details small { display: block; margin-top: 2px; }
+
+/* M7c · Program */
+.program-block { border-top: 1px dashed var(--line); padding-top: 4px; }
+.program-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-top: 6px; }
+.program-card { background: #111827; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.program-card.risky { border-color: #f59e0b88; } .program-card.chosen { border-color: #22c55e; }
+.program-card header { display: flex; align-items: center; gap: 6px; } .program-card .rank { font: 12px var(--pixel-font); color: var(--muted); }
+.src { font-size: 10px; padding: 0 5px; border-radius: 4px; white-space: nowrap; }
+.src-arsip { background: #14532d; color: #bbf7d0; } .src-asumsi { background: #78350f; color: #fde68a; } .src-pola { background: #1e3a8a; color: #bfdbfe; } .src-bos { background: #4c1d95; color: #ddd6fe; }
+
+/* M7d · Kompetitor */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 2px 8px; font-size: 11.5px; display: inline-flex; gap: 4px; align-items: center; }
+.chip small { color: var(--muted); } .chip button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 2px; }
+
+/* M7e · Laporan */
+.report-links { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+/* M7f · Pengawalan program */
+.tracking-block { margin-top: 6px; }
+.run-list { display: flex; flex-direction: column; gap: 4px; }
+.run-row { background: #0b0f17; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.track { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.track-bar { height: 6px; background: #1f2937; border-radius: 4px; overflow: hidden; }
+.track-bar span { display: block; height: 100%; background: #f59e0b; } .track-bar span.bad { background: #ef4444; } .track-bar span.ok { background: #22c55e; }

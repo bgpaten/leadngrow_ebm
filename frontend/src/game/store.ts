@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { DesignState, PdcaState, ProgramPlan, Readiness,
+import type { AnalystState, CompetitorState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
@@ -70,6 +70,10 @@ export interface OfficeState {
   plans: ProgramPlan[]
   design: DesignState | null
   pdca: PdcaState | null
+  analyst: AnalystState | null
+  needs: DataNeeds | null
+  programs: ProgramsState | null
+  competitors: CompetitorState | null
   research: Record<string, string>      // region -> current step of a running research cycle
   chats: Record<string, ChatLine[]>
   pipelineOpen: boolean
@@ -152,6 +156,10 @@ export const useOffice = create<OfficeState>((set, get) => ({
   plans: [],
   design: null,
   pdca: null,
+  analyst: null,
+  needs: null,
+  programs: null,
+  competitors: null,
   research: {},
   chats: {},
   pipelineOpen: false,
@@ -218,6 +226,10 @@ export const useOffice = create<OfficeState>((set, get) => ({
           plans: e.research?.plans ?? st.plans,
           design: e.design ?? st.design,
           pdca: e.pdca ?? st.pdca,
+          analyst: e.analyst ?? st.analyst,
+          needs: e.needs ?? st.needs,
+          programs: e.programs ?? st.programs,
+          competitors: e.competitors ?? st.competitors,
           research: e.research ? Object.fromEntries(e.research.running.map(r => [r.region, r.step])) : st.research,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
@@ -230,6 +242,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
         break
       }
       case 'readiness.updated': {
+        refreshNeeds()
         const prev = s.readiness
         const wasOpen = new Set((prev?.requests ?? []).filter(r => r.status === 'open').map(r => r.id))
         const wasReady = new Set((prev?.regions ?? []).filter(r => r.ready).map(r => r.region))
@@ -251,6 +264,22 @@ export const useOffice = create<OfficeState>((set, get) => ({
         const before = new Set((prev?.campaigns ?? []).filter(c => c.status === 'menunggu_bos').map(c => c.id))
         const fresh = e.plan.campaigns.filter(c => c.status === 'menunggu_bos' && !before.has(c.id))
         if (fresh.length) s.addQuest({ text: `${fresh.length} kampanye ${e.plan.region} menunggu persetujuan Bos (aksi terdekat ${fresh[0].actionDate})`, kind: 'task', roomId: 6 })
+        break
+      }
+      case 'competitors.updated':
+        set({ competitors: e.competitors })
+        break
+      case 'programs.updated':
+        set({ programs: e.programs })
+        break
+      case 'problems.updated': {
+        const before = new Set((s.analyst?.problems ?? []).filter(p => p.status === 'aktif').map(p => p.id))
+        set({ analyst: e.analyst })
+        if (s.analyst) {
+          e.analyst.problems.filter(p => p.status === 'aktif' && !before.has(p.id) && (p.severity === 'tinggi' || p.severity === 'sedang'))
+            .slice(0, 5).forEach(p => s.addQuest({ text: `Masalah ${p.severity}: ${p.title}`, kind: 'warn', roomId: 1 }))
+        }
+        refreshNeeds()
         break
       }
       case 'pdca.updated': {
@@ -397,4 +426,13 @@ export const allRooms = ROOMS
 /** design.updated carries only the style; refetch refs lazily (avoids an import cycle with officeClient). */
 function officeClient_refreshDesign() {
   fetch('/bridge/design').then(r => (r.ok ? r.json() : null)).then(d => { if (d) useOffice.setState({ design: d }) }).catch(() => undefined)
+}
+
+/** The data-needs list is computed by the bridge from the archive; refetch it whenever the archive changes. */
+let needsTimer: ReturnType<typeof setTimeout> | undefined
+function refreshNeeds() {
+  clearTimeout(needsTimer)
+  needsTimer = setTimeout(() => {
+    fetch('/bridge/needs').then(r => (r.ok ? r.json() : null)).then(n => { if (n) useOffice.setState({ needs: n }) }).catch(() => undefined)
+  }, 500)
 }
