@@ -46,6 +46,68 @@ export function DataCenterDialog({ initialTab }: { initialTab: DcTab }) {
 }
 
 /* ------------------------------------------------------------------ API */
+function GooglePanel() {
+  const g = useOffice(s => s.google)
+  const prog = useOffice(s => s.googleProgress)
+  const isBos = useOffice(s => s.session.user?.role !== 'staf')
+  const [client, setClient] = useState({ id: '', secret: '' })
+  const [rekap, setRekap] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = (fn: () => Promise<unknown>) => { setBusy(true); setError(''); fn().catch(e => setError((e as Error).message)).finally(() => setBusy(false)) }
+  if (!g) return null
+  const last = g.last
+  return (
+    <div className="google-panel">
+      <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
+        <b>Google Sheets (hanya baca)</b>
+        <span className={cn('led', g.auth.connected ? 'green' : 'amber')} />
+        <small className="muted">{g.auth.connected ? `terhubung sebagai ${g.auth.email ?? 'akun Google'}` : g.auth.configured ? 'belum login' : 'OAuth client belum diisi'}</small>
+        {g.auth.connected && isBos && <button className="pixel-btn small push-right" disabled={busy} onClick={() => run(officeClient.googleDisconnect)}>Putuskan</button>}
+      </div>
+      <p className="muted">Rekap & file PnL simulasi tiap resto ditarik berkala langsung dari Google Sheets — izin yang diminta hanya
+        <b> membaca spreadsheet</b> (Google menolak setiap perubahan). File resto dibaca ulang bila tanggal update-nya di rekap berubah.</p>
+      {!g.auth.configured && isBos && (
+        <div className="form-grid">
+          <input className="pixel-input" placeholder="Client ID (….apps.googleusercontent.com)" value={client.id} onChange={e => setClient({ ...client, id: e.target.value })} />
+          <input className="pixel-input" type="password" placeholder="Client secret" value={client.secret} onChange={e => setClient({ ...client, secret: e.target.value })} />
+          <button className="pixel-btn small" disabled={busy || !client.id || !client.secret} onClick={() => run(() => officeClient.googleSetClient(client.id, client.secret))}>Simpan OAuth client</button>
+          <small className="muted">Buat di Google Cloud Console → APIs & Services → Credentials → OAuth client ID → tipe <b>Desktop app</b>; aktifkan Google Sheets API. Langkah lengkap: Panduan Pengguna §Google Sheets.</small>
+        </div>
+      )}
+      {g.auth.configured && !g.auth.connected && isBos && (
+        <button className="pixel-btn" disabled={busy} onClick={() => run(officeClient.googleConnect)}>Hubungkan Google (hanya baca)</button>
+      )}
+      {g.auth.connected && (
+        <>
+          <div className="form-grid">
+            <input className="pixel-input" placeholder={g.config.rekapId ? `rekap: …${g.config.rekapId.slice(-10)}` : 'Link "REKAP SIMULASI ALL RESTO"'}
+              value={rekap} onChange={e => setRekap(e.target.value)} disabled={!isBos} />
+            <button className="pixel-btn small" disabled={!isBos || busy || !rekap} onClick={() => run(async () => { await officeClient.googleConfig({ rekap }); setRekap('') })}>Simpan link rekap</button>
+            <label className="muted">Tarik setiap
+              <select className="pixel-input" value={g.config.intervalMin} disabled={!isBos} onChange={e => run(() => officeClient.googleConfig({ intervalMin: Number(e.target.value) }))}>
+                {[30, 60, 120, 240, 1440].map(m => <option key={m} value={m}>{m < 60 ? `${m} menit` : m === 1440 ? '1 hari' : `${m / 60} jam`}</option>)}
+              </select></label>
+            <button className="pixel-btn small" disabled={!isBos || busy || g.running || !g.config.rekapId} onClick={() => run(() => officeClient.googleSync(false))}>{g.running ? 'Menarik…' : '↻ Tarik sekarang'}</button>
+            <button className="pixel-btn small" disabled={!isBos || busy || g.running || !g.config.rekapId} onClick={() => run(() => officeClient.googleSync(true))} title="baca ulang semua file resto">Tarik semua</button>
+          </div>
+          {g.running && <small className="muted">Sedang membaca{prog ? ` ${prog.progress} dari ${prog.total} file resto` : '…'} (±50 file/menit, batas Google)</small>}
+          {last && (
+            <small className={cn('muted', last.error && 'text-red-400')}>
+              Terakhir: {fmtTime(last.at)} ({last.reason}){last.rekap?.title ? ` · ${last.rekap.title}` : ''}
+              {last.error ? ` · gagal: ${last.error}` : ` · ${last.read} file dibaca, ${last.skipped} tidak berubah, ${last.failed} gagal${last.seconds ? ` · ${last.seconds} dtk` : ''}`}
+              {last.rows && Object.keys(last.rows).length > 0 && ` · baris: ${Object.entries(last.rows).map(([k, v]) => `${k} ${v}`).join(', ')}`}
+            </small>
+          )}
+          {g.filesFailed.length > 0 && <details><summary className="text-red-400">{g.filesFailed.length} file gagal dibaca</summary>
+            <ul>{g.filesFailed.map(f => <li key={f.name}><small>{f.name}: {f.error}</small></li>)}</ul></details>}
+        </>
+      )}
+      {error && <p className="text-red-400">⚠ {error}</p>}
+    </div>
+  )
+}
+
 function ApiTab() {
   const sources = useOffice(s => s.sources.filter(x => x.type === 'api'))
   const isBos = useOffice(s => s.session.user?.role !== 'staf')
@@ -68,6 +130,7 @@ function ApiTab() {
 
   return (
     <div>
+      <GooglePanel />
       <div className="form-grid">
         <input className="pixel-input" placeholder="Nama koneksi (mis. WMS Cabang)" value={form.name} onChange={set('name')} />
         <input className="pixel-input" placeholder="https://api.contoh.com/v1/stok" value={form.url} onChange={set('url')} />

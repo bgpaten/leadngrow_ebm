@@ -76,6 +76,10 @@ class Tracker:
         if not outlets:
             return 0.0, 0
         ph = ",".join("?" * len(outlets))
+        if not product and not online:            # totals: WIT + the sheets' daily omset (omset_daily)
+            s, days = conn.execute(f"SELECT SUM(sales), COUNT(DISTINCT date) FROM omset_daily WHERE outlet IN ({ph}) "
+                                   "AND date BETWEEN ? AND ?", [*outlets, d0, d1]).fetchone()
+            return ((s or 0) / days if days else 0.0), days
         days = conn.execute(f"SELECT COUNT(DISTINCT date) FROM sales_cover WHERE outlet IN ({ph}) AND date BETWEEN ? AND ?",
                             [*outlets, d0, d1]).fetchone()[0]
         extra, args = "", []
@@ -95,7 +99,8 @@ class Tracker:
         start, end = prog["start"], prog["end"]
         conn = self._conn()
         try:
-            data_to = conn.execute("SELECT MAX(date) FROM sales_cover").fetchone()[0]
+            from .shelves import LAST_DATE
+            data_to = conn.execute(LAST_DATE).fetchone()[0]
             res: dict[str, Any] = {"dataTo": data_to, "dataDays": 0, "final": False, "achieved": False}
             if pk in ("omset_turun", "online_turun", "produk_lemah", "produk_baru", "ancaman_kompetitor"):
                 outlets = self._outlets(scope, prog.get("region"))
@@ -131,7 +136,7 @@ class Tracker:
                 m_end = (date.fromisoformat(m0).replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
                 hi = min(data_to, m_end.isoformat())
                 ph = ",".join("?" * len(outlets)) or "''"
-                mtd = conn.execute(f"SELECT SUM(sales) FROM sales_effective WHERE outlet IN ({ph}) AND date BETWEEN ? AND ?",
+                mtd = conn.execute(f"SELECT SUM(sales) FROM omset_daily WHERE outlet IN ({ph}) AND date BETWEEN ? AND ?",
                                    [*outlets, m0, hi]).fetchone()[0] or 0
                 done = (date.fromisoformat(hi) - date.fromisoformat(m0)).days + 1
                 left = (m_end - date.fromisoformat(hi)).days
@@ -143,24 +148,20 @@ class Tracker:
                 res["achieved"] = (mtd if res["final"] else proj) >= tgt
                 return res
             if pk == "resto_sakit":
-                outlet_rows = conn.execute("SELECT period, omset, cogs, expense, net_profit, outlet FROM pnl_outlet "
-                                           "WHERE period_start >= ? ORDER BY period_start", (start,)).fetchall()
-                mine = [r for r in outlet_rows if okey(r[5]) == okey(e.get("outlet", ""))]
-                if not mine:
-                    return {**res, "note": "menunggu PnL periode sesudah program dimulai"}
-                period, omset, cogs, expense, net = mine[-1][:5]
-                std = e.get("standards") or {}
-                bad = [s["side"] for s in e.get("sides", []) if s["bad"]]
-                fixed = []
-                for side in bad:
-                    ok = {"cogs": cogs is not None and omset and cogs / omset * 100 <= std.get("maxCogsPct", 40),
-                          "expense": expense is not None and omset and expense / omset * 100 <= std.get("maxExpensePct", 45),
-                          "net": net is not None and net >= 0 and (not omset or net / omset * 100 >= std.get("minNetMarginPct", 0)),
-                          "omset": True}.get(side, False)
-                    if ok:
-                        fixed.append(side)
-                res.update(progressPct=round(len(fixed) / max(1, len(bad)) * 100, 1), final=True, achieved=len(fixed) == len(bad),
-                           note=f"PnL {period}: {len(fixed)} dari {len(bad)} sisi kembali ke standar")
+                from .analyst_ops import health_rows, sick_standard
+                std, _ = sick_standard(self.store)
+                mine = next((h for h in health_rows(conn, std, lambda _n: {}) if h["key"] == (e.get("key") or okey(e.get("outlet", "")))), None)
+                if not mine or mine["to"] <= start:
+                    return {**res, "note": "menunggu PnL simulasi sesudah program dimulai"}
+                base = e.get("score") or 0
+                goal = std["sehatPct"]
+                bad = {s["side"] for s in e.get("sides", []) if s["bad"]}
+                fixed = [s["label"] for s in mine["sides"] if s["side"] in bad and not s["bad"]]
+                res.update(dataTo=mine["to"], actual=mine["score"], target=goal, baseline=base,
+                           progressPct=round(max(0.0, (mine["score"] - base) / max(1e-9, goal - base)) * 100, 1),
+                           final=mine["to"] >= end or mine["status"] == "SEHAT", achieved=mine["status"] == "SEHAT",
+                           note=(f"PnL {mine['period']} s.d. {mine['to']}: capaian {mine['score']:g}% ({mine['status']})"
+                                 + (f"; sudah hijau/putih: {', '.join(fixed)}" if fixed else "")))
                 return res
             if pk == "stok_menumpuk":
                 loc = e.get("location")

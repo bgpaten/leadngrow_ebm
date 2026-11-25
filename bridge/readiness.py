@@ -149,11 +149,20 @@ class Readiness:
             return asg["outlets"].get(k) or by_name.get(k) or asg["areas"].get(okey(area_of.get(k)))
         return region_for, area_of
 
+    def _sales_names(self) -> list[str]:
+        """Outlets with sales: WIT uploads + the daily omset pulled from the company sheets."""
+        try:
+            return [r[0] for r in self.store._conn.execute(
+                "SELECT DISTINCT outlet FROM sales_cover UNION SELECT DISTINCT location FROM outlet_daily "
+                "WHERE omset_wit > 0").fetchall()]
+        except sqlite3.OperationalError:               # shelves not created in this process
+            return [r[0] for r in self.store._conn.execute("SELECT DISTINCT outlet FROM sales_cover").fetchall()]
+
     def outlet_regions(self) -> dict[str, str | None]:
         """Every outlet name in the sales shelves -> its region (None = not assigned yet)."""
         with self.store._lock:
             master = self.store._conn.execute("SELECT name, region, area FROM master_outlet").fetchall()
-            names = [r[0] for r in self.store._conn.execute("SELECT DISTINCT outlet FROM sales_cover").fetchall()]
+            names = self._sales_names()
         region_for, _ = self._mapper(master, self.assignments())
         return {n: region_for(n) for n in names}
 
@@ -161,7 +170,7 @@ class Readiness:
         """Outlet names exactly as they appear in the sales shelves, for one region (used by M6b research)."""
         with self.store._lock:
             master = self.store._conn.execute("SELECT name, region, area FROM master_outlet").fetchall()
-            names = [r[0] for r in self.store._conn.execute("SELECT DISTINCT outlet FROM sales_cover").fetchall()]
+            names = self._sales_names()
         region_for, _ = self._mapper(master, self.assignments())
         return sorted(n for n in names if region_for(n) == region)
 

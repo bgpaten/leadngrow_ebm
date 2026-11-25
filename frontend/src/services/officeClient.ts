@@ -1,6 +1,6 @@
 import { useOffice } from '@/game/store'
 import { runSimulation, resolveApproval, startCampaignFromInput } from '@/game/simulation'
-import type { BridgeHealth, CampaignDraft, AnalystState, CompetitorState, DesignState, ProgramsState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
+import type { BridgeHealth, CampaignDraft, AnalystState, CompetitorState, DesignState, GoogleState, ProgramsState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
 import { hermesClient, onHermesEvent } from './hermesClient'
 
 /**
@@ -268,6 +268,23 @@ export const officeClient = {
     useOffice.setState({ analyst: st })
   },
 
+  async googleSetClient(clientId: string, clientSecret: string) {
+    useOffice.setState({ google: await post<GoogleState>('/bridge/google/client', { clientId, clientSecret }, 'PUT') })
+  },
+  async googleConnect() {
+    const { url } = await post<{ url: string }>('/bridge/google/auth/start', {})
+    window.location.href = url               // Google consent page, then back to the office
+  },
+  async googleDisconnect() {
+    useOffice.setState({ google: await post<GoogleState>('/bridge/google/auth', {}, 'DELETE') })
+  },
+  async googleConfig(cfg: { rekap?: string; intervalMin?: number; enabled?: boolean }) {
+    useOffice.setState({ google: await post<GoogleState>('/bridge/google/config', cfg, 'PUT') })
+  },
+  async googleSync(full = false) {
+    useOffice.setState({ google: await post<GoogleState>('/bridge/google/sync', { full }) })
+  },
+
   async editCompetitors(region: string, add: string[], remove: string[]) {
     const st = await post<CompetitorState>('/bridge/competitors', { region, add, remove }, 'PUT')
     useOffice.setState({ competitors: st })
@@ -290,7 +307,8 @@ export const officeClient = {
     useOffice.setState({ programs: st })
   },
 
-  async setSickStandard(standard: Record<string, number>) {
+  /** Bos: { sides: { cogs: { bounds, weight } … }, sehatPct, kurangPct } or { reset: true } */
+  async setSickStandard(standard: Record<string, unknown>) {
     const st = await post<AnalystState>('/bridge/standards/sick', { standard }, 'PUT')
     useOffice.setState({ analyst: st })
   },

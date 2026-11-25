@@ -70,30 +70,93 @@ class OpsDetectTest(ResearchBase):
         asyncio.run(self.an.run("t"))
         return {p["id"]: p for p in self.an.problems() if p["status"] == "aktif"}
 
-    def test_resto_sakit_four_sides(self):
+    def test_resto_sakit_company_zones(self):
+        """Template PnL (Rupiah): zones from omset/day and the % of omset, company weights 40/30/15/15."""
         self.ingest("W", "promo.xlsx", workbook())
         self.ingest("P", "pnl.csv", csv([
             "Outlet;Bulan;Omset;COGS;Gaji;Sewa;Utilitas;Total Expense;Net Profit",
-            f"{A};2026-09;30000000;12000000;6000000;3000000;1000000;10000000;8000000",
-            f"{A};2026-10;30000000;13500000;6000000;3000000;1000000;10000000;6500000",
-            f"{B};2026-10;20000000;8000000;9000000;4000000;1000000;14000000;-2000000"]))
+            # A, Sep: 9,5 jt/hari, COGS 67%, biaya 14%, profit 19% -> all White = 100% SEHAT
+            f"{A};2026-09;285000000;190950000;20000000;10000000;9900000;39900000;54150000",
+            # A, Okt: 6 jt/hari (Green), COGS 71,5% (Orange), biaya 21% (Yellow), profit 7,5% (Yellow)
+            #   -> (40×4 + 30×2 + 15×3 + 15×3) / 5 = 62% KURANG SEHAT
+            f"{A};2026-10;186000000;132990000;20000000;10000000;9060000;39060000;13950000",
+            # B, Okt: 1,5 jt/hari, COGS 75%, biaya 30%, rugi -> 20% TIDAK SEHAT
+            f"{B};2026-10;46500000;34875000;9000000;4000000;937500;13950000;-2325000"]))
         self.assertEqual(self.store.get_source("P")["classification"][0]["type"], "pnl")
         p = self.probs()
         a = p[f"resto_sakit:outlet:{A}"]
-        self.assertEqual(a["severity"], "rendah")                              # only COGS 45% > 40%
-        self.assertEqual(a["diagnosis"]["sides"], ["cogs"])
+        e = a["evidence"]
+        self.assertEqual((e["score"], e["status"], a["severity"]), (62.0, "KURANG SEHAT", "sedang"))
+        self.assertEqual([s["zone"] for s in e["sides"]], ["Green", "Orange", "Yellow", "Yellow"])
+        self.assertEqual(a["diagnosis"]["sides"], ["cogs", "expense", "net"])
         self.assertEqual(a["region"], "Sumbar")
-        self.assertIn("standar sementara", a["summary"])
-        self.assertEqual([t["period"] for t in a["evidence"]["trend"]], ["2026-09", "2026-10"])
+        self.assertEqual([(t["period"], t["score"]) for t in e["trend"]], [("2026-09", 100.0), ("2026-10", 62.0)])
         b = p[f"resto_sakit:outlet:{B}"]
-        self.assertEqual(b["severity"], "tinggi")                             # net loss
-        self.assertEqual(set(b["diagnosis"]["sides"]), {"expense", "net"})
+        self.assertEqual((b["evidence"]["score"], b["severity"]), (20.0, "tinggi"))
         self.assertTrue(any("efisiensi" in x for x in b["diagnosis"]["programDirection"]))
-        # the Bos sets the company standard: COGS up to 50% is fine -> A recovers
-        self.an.set_sick_standard({"maxCogsPct": 50})
+        self.assertGreater(b["impact"], 0)                                    # loss per day
+        h = self.an.state()["health"]
+        self.assertEqual((h["total"], h["sehat"], h["kurang"], h["tidak"]), (2, 0, 1, 1))
+        # the Bos loosens COGS (Orange starts at 72%) and lowers SEHAT to 60% -> A becomes healthy
+        st = self.an.set_sick_standard({"sides": {"cogs": {"bounds": [74, 72, 71, 69]}}, "sehatPct": 60})
+        self.assertEqual(st["sides"]["cogs"]["bounds"], [74, 72, 71, 69])
         p = self.probs()
         self.assertNotIn(f"resto_sakit:outlet:{A}", p)
-        self.assertNotIn("standar sementara", p[f"resto_sakit:outlet:{B}"]["summary"])
+        self.assertIn("standar diubah Bos", p[f"resto_sakit:outlet:{B}"]["summary"])
+        with self.assertRaises(ValueError):
+            self.an.set_sick_standard({"sides": {"omset": {"weight": 50}}})   # weights must add up to 100
+        with self.assertRaises(ValueError):
+            self.an.set_sick_standard({"sides": {"cogs": {"bounds": [60, 70, 71, 72]}}})
+        self.an.set_sick_standard({"reset": True})
+        self.assertFalse(self.an.state()["sickStandardChanged"])
+
+    def test_company_rekap_simulasi_sheet(self):
+        """DATA RESTO of 'REKAP SIMULASI ALL RESTO' (export): header under a group-header row, repeated column names,
+        percentages as text; SPV/ACM go to the org master; the short resto name maps to the sales outlet's region."""
+        self.ingest("W", "promo.xlsx", workbook())
+        short = A.split(" - ", 1)[-1]
+        rows = [
+            ";;;;;;;;;;;;;;;;;;;INPUT OMSET (RESTO)!A6:C36;INPUT OMSET (RESTO)!C6:C36",
+            ";;;;TANGGAL UPDATE;;;;SIMULASI CAPAIAN;;;;;STATUS",
+            "LINK FILE;NAMA RESTO;SPV;ACM;OMSET;SO;DATA ORDER;PERIODE;OMSET;COGS;EXPEND;% PROFIT;NOMINAL PROFIT;OMSET;COGS;"
+            "EXPEND;PROFIT;CAPAIAN POIN;STATUS RESTO;JUMLAH HARI;OMSET;COGS BOM",
+            f"X_PNL;{short};SPV SATU;ACM SATU;24-Nov-2026;24-Nov-2026;24-Nov-2026;24-Nov-2026;2.150.000;71,20%;30,00%;-3,50%;"
+            "-1.806.000;Orange Zone;Orange Zone;Red Zone;Red Zone;34,00%;TIDAK SEHAT;24;51.600.000;70,10%",
+            f"Y_PNL;LAIN SEKALI;SPV DUA;ACM SATU;24-Nov-2026;24-Nov-2026;24-Nov-2026;24-Nov-2026;7.700.000;70,30%;16,40%;"
+            "12,10%;18.700.000;Green Zone;Yellow Zone;Green Zone;White Zone;77,00%;SEHAT;24;184.800.000;69,00%",
+            # the sheet's own zone disagrees with its numbers (biaya 14,2% marked Red) -> computed from the numbers
+            "Z_PNL;CONTOH Z;SPV DUA;ACM DUA;24-Nov-2026;24-Nov-2026;24-Nov-2026;24-Nov-2026;7.400.000;72,40%;14,20%;"
+            "12,80%;18.900.000;Green Zone;Orange Zone;Red Zone;White Zone;62,00%;KURANG SEHAT;24;177.600.000;70,00%"]
+        self.ingest("R", "2026.11 REKAP SIMULASI ALL RESTO - DATA RESTO.csv", csv(rows))
+        cls = self.store.get_source("R")["classification"][0]
+        self.assertEqual((cls["type"], cls["shelves"]), ("pnl", {"pnl_outlet": 3, "outlet_org": 3}))
+        with self.store._lock:
+            r = self.store._conn.execute("SELECT outlet, period, period_start, period_end, omset, omset_day, cogs_pct, "
+                                         "expense_pct, net_pct, net_profit, acm, brand, days FROM pnl_outlet "
+                                         "WHERE outlet=?", (short,)).fetchone()
+            org = self.store._conn.execute("SELECT spv, acm FROM outlet_org WHERE name=?", (short,)).fetchone()
+        self.assertEqual(r, (short, "2026-11", "2026-11-01", "2026-11-24", 51600000.0, 2150000.0, 71.2, 30.0, -3.5,
+                             -1806000.0, "ACM SATU", "D'Besto", 24))
+        self.assertEqual(org, ("SPV SATU", "ACM SATU"))
+        self.an.today = lambda: date(2026, 11, 25)
+        p = self.probs()
+        a = p[f"resto_sakit:outlet:{short}"]
+        self.assertEqual((a["evidence"]["score"], a["evidence"]["status"], a["evidence"]["acm"]), (34.0, "TIDAK SEHAT", "ACM SATU"))
+        self.assertEqual([s["zone"] for s in a["evidence"]["sides"]], ["Orange", "Orange", "Red", "Red"])
+        self.assertEqual(a["region"], "Sumbar")                               # short name matched to the sales outlet
+        self.assertNotIn("resto_sakit:outlet:LAIN SEKALI", p)                 # 77% SEHAT
+        c = p["resto_sakit:outlet:CONTOH Z"]
+        self.assertEqual(c["evidence"]["score"], 74.0)                        # biaya White -> 74%, still KURANG SEHAT
+        h = self.an.state()["health"]
+        self.assertEqual([(x["acm"], x["total"]) for x in h["byAcm"]], [("ACM SATU", 2), ("ACM DUA", 1)])
+        self.assertEqual(h["mismatch"], [])                                   # status same, only the score differs
+        rows_ = self.an.state()["healthRows"]
+        self.assertEqual(rows_[0]["outlet"], short)                           # worst first
+
+    def test_area_cover_sheet(self):
+        self.ingest("C", "area.csv", csv(["RESTO;SPV;ACM;;NAAM RESTO;SPV", "RESTO SATU;SPV A;ACM X", "RESTO DUA;SPV A;ACM X"]))
+        cls = self.store.get_source("C")["classification"][0]
+        self.assertEqual((cls["type"], cls["shelves"]), ("area_cover", {"outlet_org": 2}))
 
     def test_target_projection(self):
         self.ingest("W", "promo.xlsx", workbook())
@@ -146,9 +209,11 @@ class OpsDetectTest(ResearchBase):
         self.assertEqual((n["pnl"]["status"], n["pnl"]["detail"]), ("ada", "1 baris PnL"))
         self.assertEqual(n["target"]["template"], "/bridge/templates/target.csv")
         self.assertIn("Template: Outlet, Wilayah, Bulan, Target Omset", n["target"]["how"])
-        self.assertEqual(n["sick_standard"]["status"], "belum")
-        self.an.set_sick_standard({"maxCogsPct": 38})
-        self.assertEqual({i["key"]: i for i in data_needs(self.store, self.rd)["items"]}["sick_standard"]["status"], "ada")
+        self.assertEqual(n["sick_standard"]["status"], "ada")                # company standard is built in
+        self.assertIn("standar perusahaan", n["sick_standard"]["detail"])
+        self.assertEqual(n["area_cover"]["status"], "belum")
+        self.an.set_sick_standard({"sehatPct": 80})
+        self.assertIn("diubah Bos", {i["key"]: i for i in data_needs(self.store, self.rd)["items"]}["sick_standard"]["detail"])
 
 
 class OpsApiTest(unittest.TestCase):
@@ -160,9 +225,12 @@ class OpsApiTest(unittest.TestCase):
                 self.assertEqual(t.status_code, 200)
                 self.assertTrue(t.text.lstrip("﻿").startswith("Outlet;Bulan;Tanggal Mulai"))
                 self.assertEqual(client.get("/bridge/templates/nope.csv").status_code, 404)
-                r = client.put("/bridge/standards/sick", json={"standard": {"maxCogsPct": 38}}).json()
-                self.assertEqual((r["sickStandard"]["maxCogsPct"], r["sickStandardOfficial"]), (38, True))
-                self.assertEqual(client.put("/bridge/standards/sick", json={"standard": {"maxCogsPct": 5000}}).status_code, 422)
+                r = client.put("/bridge/standards/sick", json={"standard": {"sides": {"omset": {"weight": 35},
+                                                                                       "cogs": {"weight": 35}}}}).json()
+                self.assertEqual((r["sickStandard"]["sides"]["cogs"]["weight"], r["sickStandardChanged"]), (35, True))
+                self.assertEqual(client.put("/bridge/standards/sick", json={"standard": {"sides": {"cogs": {"weight": 90}}}}).status_code, 422)
+                r = client.put("/bridge/standards/sick", json={"standard": {"reset": True}}).json()
+                self.assertEqual((r["sickStandard"]["sides"]["omset"]["weight"], r["sickStandardChanged"]), (40, False))
 
 
 if __name__ == "__main__":

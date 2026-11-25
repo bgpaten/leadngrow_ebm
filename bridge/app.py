@@ -41,7 +41,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -49,6 +49,7 @@ from .db import Store
 from .hermes import Hermes
 from .pipeline import DecisionError, Pipeline, public
 from .skills import SAMPLE_ITEMS
+from .gsheets import GoogleAuth, GoogleError, GoogleSync
 from .sources import Sources
 from .triggers import Triggers
 from .auth import DEV_USER, SESSION_COOKIE, SESSION_TTL, Auth, AuthError, User
@@ -81,7 +82,7 @@ class Bus:
     async def emit(self, ev: dict[str, Any]) -> None:
         if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated", "pdca.updated",
                               "design.updated"):  # high-frequency, not worth persisting
-            if ev["type"] not in ("problems.updated", "programs.updated", "competitors.updated"):
+            if ev["type"] not in ("problems.updated", "programs.updated", "competitors.updated", "google.sync"):
                 self.store.log_event(ev)
         for q in list(self.subs):
             if q.qsize() < 500:
@@ -174,8 +175,24 @@ class ProgramDecision(BaseModel):
     notes: str = Field("", max_length=2000)
 
 
+class GoogleClientIn(BaseModel):
+    clientId: str = Field(..., max_length=300)
+    clientSecret: str = Field(..., max_length=300)
+
+
+class GoogleConfigIn(BaseModel):
+    rekap: str | None = Field(None, max_length=500)
+    intervalMin: int | None = None
+    enabled: bool | None = None
+
+
+class GoogleSyncIn(BaseModel):
+    full: bool = False
+
+
 class SickStandardIn(BaseModel):
-    standard: dict[str, float] = Field(default_factory=dict)
+    """{"sides": {"cogs": {"bounds": [73, 71, 70, 68], "weight": 30}, …}, "sehatPct": 75, "kurangPct": 50} or {"reset": true}."""
+    standard: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProposalDecision(BaseModel):
@@ -258,11 +275,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.competitors = Competitors(store, hermes, bus.emit, app.state.readiness, pipeline)
         app.state.competitors.today = app.state.research.today
         app.state.analyst.competitors = app.state.programs.competitors = app.state.competitors
+        app.state.google_auth = GoogleAuth(store)
+        app.state.google = GoogleSync(store, bus.emit, app.state.shelver, app.state.google_auth)
+        app.state.google.triggers, app.state.google.pipeline = app.state.triggers, pipeline
         app.state.tracker = Tracker(store, bus.emit, app.state.programs, app.state.readiness)
         app.state.tracker.today = app.state.research.today
         app.state.programs.tracker = app.state.tracker
         if settings.scheduler_enabled:
             app.state.analyst.start(float(os.environ.get("ANALYST_INTERVAL_S", "3600")))
+            app.state.google.start()
         await asyncio.to_thread(app.state.readiness.evaluate)
         app.state.research.resume()
         app.state.startup_pdca = asyncio.get_running_loop().create_task(app.state.readiness.refresh("startup"))
@@ -276,6 +297,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         await app.state.bigdata.stop()
         await app.state.analyst.stop()
+        await app.state.google.stop()
         # Background work runs SQLite in worker threads: let it finish (bounded) before the store closes —
         # cancelling the asyncio task would not stop the thread and it would hit a closed connection.
         pending = [app.state.startup_pdca, *app.state.research.tasks.values(), *app.state.design.tasks,
@@ -382,6 +404,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "analyst": app.state.analyst.state(),
             "programs": app.state.programs.state(),
             "competitors": app.state.competitors.state(),
+            "google": app.state.google.state(),
             "needs": data_needs(app.state.store, app.state.readiness, app.state.design),
             "events": app.state.store.recent_events(40),
             "hermes": {"enabled": settings.hermes_enabled, "reachable": await app.state.hermes.health()},
@@ -436,6 +459,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def S() -> Sources:
         return app.state.sources
+
+    # ------------------------------------------------------- Google Sheets (read-only) as a data source
+    @app.get("/bridge/google")
+    async def google_state() -> dict[str, Any]:
+        return app.state.google.state()
+
+    @app.put("/bridge/google/client")
+    async def google_client(d: GoogleClientIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.google_auth.set_client(d.clientId, d.clientSecret)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return app.state.google.state()
+
+    @app.post("/bridge/google/auth/start")
+    async def google_start(request: Request, _: User = Depends(require_bos)) -> dict[str, Any]:
+        origin = request.headers.get("origin") or str(request.base_url).rstrip("/")
+        try:
+            url = app.state.google_auth.begin(f"{origin}/bridge/google/callback", f"{origin}/")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"url": url}
+
+    @app.get("/bridge/google/callback")
+    async def google_callback(state: str = "", code: str = "", error: str = "", _: User = Depends(require_bos)):
+        if error or not code:
+            return HTMLResponse(f"<p>Login Google dibatalkan ({error or 'tanpa kode'}). Tutup tab ini dan ulangi.</p>", 400)
+        try:
+            back = await app.state.google_auth.finish(code, state)
+        except (ValueError, GoogleError) as exc:
+            return HTMLResponse(f"<p>Gagal menghubungkan Google: {exc}</p><p><a href='/'>Kembali</a></p>", 400)
+        await app.state.bus.emit({"type": "google.sync", "running": False, "state": app.state.google.state()})
+        await app.state.bus.emit({"type": "log", "tone": "ok", "text": "google_sheets  akun Google terhubung (hanya baca)"})
+        return RedirectResponse(back + "?google=terhubung", 303)
+
+    @app.delete("/bridge/google/auth")
+    async def google_disconnect(_: User = Depends(require_bos)) -> dict[str, Any]:
+        await app.state.google_auth.disconnect()
+        return app.state.google.state()
+
+    @app.put("/bridge/google/config")
+    async def google_config(d: GoogleConfigIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.google.set_config(d.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return app.state.google.state()
+
+    @app.post("/bridge/google/sync", status_code=202)
+    async def google_sync(d: GoogleSyncIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        st = app.state.google.state()
+        if not st["auth"]["connected"]:
+            raise HTTPException(409, "akun Google belum terhubung")
+        if not st["config"]["rekapId"]:
+            raise HTTPException(409, "link file rekap belum diisi")
+        if not app.state.google.run_background("manual", d.full):
+            raise HTTPException(409, "sinkron sedang berjalan")
+        return app.state.google.state()
 
     @app.post("/bridge/sources/api", status_code=201)
     async def add_api_source(d: ApiSourceIn, u: User = Depends(require_bos)) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AnalystState, CompetitorState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
+import type { AnalystState, CompetitorState, GoogleState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
@@ -74,6 +74,8 @@ export interface OfficeState {
   needs: DataNeeds | null
   programs: ProgramsState | null
   competitors: CompetitorState | null
+  google: GoogleState | null
+  googleProgress: { progress: number; total: number } | null
   research: Record<string, string>      // region -> current step of a running research cycle
   chats: Record<string, ChatLine[]>
   pipelineOpen: boolean
@@ -160,6 +162,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
   needs: null,
   programs: null,
   competitors: null,
+  google: null,
+  googleProgress: null,
   research: {},
   chats: {},
   pipelineOpen: false,
@@ -230,6 +234,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
           needs: e.needs ?? st.needs,
           programs: e.programs ?? st.programs,
           competitors: e.competitors ?? st.competitors,
+          google: e.google ?? st.google,
           research: e.research ? Object.fromEntries(e.research.running.map(r => [r.region, r.step])) : st.research,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
@@ -269,6 +274,12 @@ export const useOffice = create<OfficeState>((set, get) => ({
       case 'competitors.updated':
         set({ competitors: e.competitors })
         break
+      case 'google.sync': {
+        const g = get().google
+        set({ google: e.state ?? (g ? { ...g, running: e.running } : g),
+          googleProgress: e.running && e.total ? { progress: e.progress ?? 0, total: e.total } : e.running ? get().googleProgress : null })
+        break
+      }
       case 'programs.updated':
         set({ programs: e.programs })
         break

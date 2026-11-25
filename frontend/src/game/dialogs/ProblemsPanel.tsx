@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient } from '@/services/officeClient'
-import type { DataNeed, Problem } from '../types'
+import type { DataNeed, HealthRow, HealthStandard, Problem, Zone } from '../types'
 import { cn } from '@/lib/utils'
 import { ProgramParams, ProgramsForProblem } from './ProgramCards'
 import { FindingsTable } from './CompetitorPanel'
@@ -19,10 +19,20 @@ const RULE_LABEL: Record<string, string> = {
   productMinSharePct: 'Produk: pangsa minimal (%)', recentDays: 'Periode terbaru (hari)', baseDays: 'Periode pembanding (hari)',
 }
 
+export const ZONE_LABEL: Record<Zone, string> = { Red: 'Merah', Orange: 'Oranye', Yellow: 'Kuning', Green: 'Hijau', White: 'Putih' }
+const STATUS_BADGE: Record<string, string> = { SEHAT: 'badge-success', 'KURANG SEHAT': 'badge-warning', 'TIDAK SEHAT': 'badge-error' }
+const SIDE_NAMES = ['Omset/hari', 'COGS', 'Biaya', 'Profit']
+const val = (i: number, v: number | null) => (v == null ? '—' : i === 0 ? rp(v) : `${v.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%`)
+
+export function ZoneChip({ z, title }: { z: Zone; title?: string }) {
+  return <span className={cn('zone-chip', `zone-${z.toLowerCase()}`)} title={title}>{ZONE_LABEL[z]}</span>
+}
+
 export function ProblemsPanel() {
   const an = useOffice(s => s.analyst)
   const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
   const [region, setRegion] = useState('')
+  const [acm, setAcm] = useState('')
   const [showDone, setShowDone] = useState(false)
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -30,7 +40,9 @@ export function ProblemsPanel() {
   const run = (fn: () => Promise<unknown>) => { setBusy(true); setError(''); fn().catch(e => setError((e as Error).message)).finally(() => setBusy(false)) }
   const all = an?.problems ?? []
   const regions = Array.from(new Set(all.map(p => p.region).filter(Boolean))) as string[]
-  const list = all.filter(p => (showDone || p.status === 'aktif') && (!region || p.region === region || !p.region))
+  const acms = Array.from(new Set(all.map(p => p.evidence?.acm).filter(Boolean))) as string[]
+  const list = all.filter(p => (showDone || p.status === 'aktif') && (!region || p.region === region || !p.region)
+    && (!acm || p.evidence?.acm === acm))
   const active = all.filter(p => p.status === 'aktif')
   const count = (sev: string) => active.filter(p => p.severity === sev).length
 
@@ -46,11 +58,15 @@ export function ProblemsPanel() {
         <select className="pixel-input" value={region} onChange={e => setRegion(e.target.value)}>
           <option value="">Semua wilayah</option>{regions.map(r => <option key={r} value={r}>{r}</option>)}
         </select>
+        {acms.length > 0 && <select className="pixel-input" value={acm} onChange={e => setAcm(e.target.value)}>
+          <option value="">Semua ACM</option>{acms.sort().map(a => <option key={a} value={a}>ACM {a}</option>)}
+        </select>}
         <label className="muted"><input type="checkbox" checked={showDone} onChange={e => setShowDone(e.target.checked)} /> tampilkan yang sudah selesai</label>
         <small className="muted push-right">Analisis terakhir: {an?.lastRun ? new Date(an.lastRun.at * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</small>
         <button className="pixel-btn small" disabled={!isBos || busy} onClick={() => run(officeClient.runAnalyst)}>↻ Analisis sekarang</button>
       </div>
       {error && <p className="text-red-400">⚠ {error}</p>}
+      <HealthOverview acm={acm} onAcm={setAcm} />
       <ProgramTracking />
       {list.length === 0 && <p className="muted">Belum ada masalah terdeteksi{all.length === 0 ? ' — butuh laporan penjualan minimal ±5 minggu (7 hari terbaru + 28 hari pembanding).' : '.'}</p>}
       <div className="problem-list">{list.map(p => <ProblemCard key={p.id} p={p} />)}</div>
@@ -110,20 +126,92 @@ function ProblemCard({ p }: { p: Problem }) {
           {d.products && d.products.length > 0 && <small className="muted">Produk penyumbang penurunan: {d.products.map(x => `${x.product} −${rp(x.lossPerDay)}/hari`).join(' · ')}</small>}
         </details>
       ) : null}
+      {p.dataGaps && p.dataGaps.length > 0 && <DataGaps gaps={p.dataGaps} />}
       <ProgramsForProblem problemId={p.id} />
-      <small className="muted">Bukti: {e.recentFrom ? `${e.recentFrom} – ${e.to} vs ${e.baseFrom} – ${e.baseTo}` : e.date ?? ''}{p.impact ? ` · dampak ±${rp(p.impact)}/hari` : ''}</small>
+      <small className="muted">Bukti: {e.recentFrom ? `${e.recentFrom} – ${e.to} vs ${e.baseFrom} – ${e.baseTo}`
+        : p.kind === 'resto_sakit' ? `PnL simulasi ${e.from} – ${e.to}` : e.date ?? e.to ?? ''}{p.impact ? ` · dampak ±${rp(p.impact)}/hari` : ''}</small>
     </div>
   )
 }
 
-function SickSides({ p }: { p: Problem }) {
-  const sides = (p.evidence.sides ?? []) as { side: string; label: string; value: number; pct?: number; bad: boolean; detail: string; standard: string }[]
+export function DataGaps({ gaps, title = 'Agar lebih optimal, butuh data' }: { gaps: { need: string; why: string; how: string }[]; title?: string }) {
   return (
-    <table className="plan-table">
-      <thead><tr><th>Sisi</th><th>Nilai {p.evidence.period}</th><th>Keterangan</th><th>Standar</th><th></th></tr></thead>
-      <tbody>{sides.map(s => (
-        <tr key={s.side} className={cn(s.bad && 'sick')}><td>{s.label}</td><td>{rp(s.value)}</td><td>{s.detail}</td><td>{s.standard}</td><td>{s.bad ? '✖' : '✔'}</td></tr>))}</tbody>
-    </table>
+    <details className="data-gaps"><summary>💡 {title} ({gaps.length})</summary>
+      <ul>{gaps.map(g => <li key={g.need}><b>{g.need}</b> — {g.why}. <small className="muted">Dari: {g.how}</small></li>)}</ul>
+    </details>
+  )
+}
+
+function SickSides({ p }: { p: Problem }) {
+  const e = p.evidence
+  const sides = (e.sides ?? []) as { side: string; label: string; unit: string; value: number | null; zone: Zone; point: number; weight: number
+    bad: boolean; missing?: boolean; standard: string }[]
+  return (
+    <>
+      <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
+        <span className={cn('badge', STATUS_BADGE[e.status])}>{e.status} · {e.score}%</span>
+        {e.acm && <small className="muted">ACM {e.acm}</small>}{e.spv && <small className="muted">· SPV {e.spv}</small>}
+        {e.brand && e.brand !== "D'Besto" && <small className="muted">· {e.brand}</small>}
+        <small className="muted">· periode {e.period} ({e.from} – {e.to})</small>
+        {e.trend?.length > 1 && <small className="muted push-right">tren: {e.trend.map((t: any) => `${t.period} ${t.score}%`).join(' → ')}</small>}
+      </div>
+      <table className="plan-table">
+        <thead><tr><th>Sisi</th><th>Nilai</th><th>Zona</th><th>Poin × bobot</th><th>Target</th></tr></thead>
+        <tbody>{sides.map((s, i) => (
+          <tr key={s.side} className={cn(s.bad && 'sick')}><td>{s.label}</td><td>{s.missing ? 'tidak ada' : val(i, s.value)}</td>
+            <td><ZoneChip z={s.zone} /></td><td>{s.point} × {s.weight}%</td><td>{s.standard}</td></tr>))}</tbody>
+      </table>
+      {(e.staleDays ?? 0) >= 3 && <small className="text-red-400">⚠ Input omset terakhir {e.lastInput} — {e.staleDays} hari sebelum resto lain.</small>}
+      {e.variance?.length > 0 && (
+        <details><summary>Selisih bahan baku (over use){e.cogsStatus ? ` · status COGS ${e.cogsStatus}` : ''} · {rp(-(e.varianceTotal ?? 0))}</summary>
+          <table className="plan-table">
+            <thead><tr><th>Bahan</th><th>Selisih qty</th><th>Nilai</th></tr></thead>
+            <tbody>{e.variance.map((v: any) => <tr key={v.item}><td>{v.item}</td><td>{v.qty?.toLocaleString('id-ID')} {v.unit ?? ''}</td><td>{rp(-v.value)}</td></tr>)}</tbody>
+          </table>
+        </details>
+      )}
+      {e.topExpenses?.length > 0 && <small className="muted">Biaya terbesar: {e.topExpenses.map((x: any) => `${x.line.replace(/^Biaya /, '')} ${rp(x.amount)}`).join(' · ')}</small>}
+      {e.sheetStatus && e.sheetStatus !== e.status && <small className="text-red-400">Di sheet tertulis {e.sheetStatus} ({e.sheetScore}%) — angkanya menghasilkan {e.status} {e.score}%; mohon dicek.</small>}
+    </>
+  )
+}
+
+function HealthOverview({ acm, onAcm }: { acm: string; onAcm: (a: string) => void }) {
+  const an = useOffice(s => s.analyst)
+  const [q, setQ] = useState('')
+  const h = an?.health
+  if (!h) return null
+  const rows = (an?.healthRows ?? []).filter((r: HealthRow) => (!acm || r.acm === acm) && (!q || r.outlet.toLowerCase().includes(q.toLowerCase())))
+  const pct = (n: number) => (h.total ? Math.round(n / h.total * 100) : 0)
+  return (
+    <details className="mt-2 health-overview" open>
+      <summary>Kesehatan resto (PnL simulasi {h.periods.join(', ')}) — {h.total} resto · rata-rata capaian {h.avgScore}%</summary>
+      <div className="plan-insights">
+        <div><small>Tidak sehat (&lt; {an!.sickStandard.kurangPct}%)</small><b className="text-red-400">{h.tidak}</b><small>{pct(h.tidak)}%</small></div>
+        <div><small>Kurang sehat</small><b style={{ color: '#fbbf24' }}>{h.kurang}</b><small>{pct(h.kurang)}%</small></div>
+        <div><small>Sehat (≥ {an!.sickStandard.sehatPct}%)</small><b style={{ color: '#4ade80' }}>{h.sehat}</b><small>{pct(h.sehat)}%</small></div>
+        {h.brands.length > 1 && <div><small>Brand</small><b>{h.brands.length}</b><small>{h.brands.join(', ')}</small></div>}
+      </div>
+      <table className="plan-table">
+        <thead><tr><th>ACM</th><th>Resto</th><th>Tidak sehat</th><th>Kurang sehat</th><th>Sehat</th><th>Rata-rata capaian</th></tr></thead>
+        <tbody>{h.byAcm.map(a => (
+          <tr key={a.acm} className={cn('clickable', acm === a.acm && 'selected')} onClick={() => onAcm(acm === a.acm ? '' : a.acm)}>
+            <td><b>{a.acm}</b></td><td>{a.total}</td><td>{a.tidak}</td><td>{a.kurang}</td><td>{a.sehat}</td><td>{a.avgScore}%</td></tr>))}</tbody>
+      </table>
+      <small className="muted">Klik ACM untuk menyaring masalah & daftar resto. Urutan: rata-rata capaian terendah dulu.</small>
+      {h.mismatch.length > 0 && <small className="text-red-400">Status di sheet berbeda dengan hitungan standar: {h.mismatch.map(m => `${m.outlet} (sheet ${m.sheet}, hitung ${m.computed} ${m.score}%)`).join(' · ')}</small>}
+      <details><summary>Semua resto ({rows.length}{acm ? ` · ACM ${acm}` : ''})</summary>
+        <input className="pixel-input" placeholder="cari resto…" value={q} onChange={e => setQ(e.target.value)} />
+        <table className="plan-table health-table">
+          <thead><tr><th>Resto</th><th>ACM / SPV</th>{SIDE_NAMES.map(n => <th key={n}>{n}</th>)}<th>Capaian</th><th>Status</th></tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.key}><td>{r.outlet}{r.region ? <small className="muted"> · {r.region}</small> : null}
+              {(r.staleDays ?? 0) >= 3 && <small className="text-red-400" title={`input omset terakhir ${r.lastInput}`}> · ⚠ input {r.staleDays} hr lalu</small>}</td><td>{r.acm ?? '—'} / {r.spv ?? '—'}</td>
+              {r.zones.map((z, i) => <td key={i}><ZoneChip z={z} title={val(i, r.values[i])} /> <small>{val(i, r.values[i])}</small></td>)}
+              <td>{r.score}%</td><td><span className={cn('badge', STATUS_BADGE[r.status])}>{r.status}</span></td></tr>))}</tbody>
+        </table>
+      </details>
+    </details>
   )
 }
 
@@ -141,23 +229,49 @@ function StockItems({ p }: { p: Problem }) {
   )
 }
 
+const OP_TEXT: Record<string, string> = { le: '≤', ge: '≥', gt: '>' }
+const LAST_TEXT: Record<string, string> = { le: '>', ge: '<', gt: '≤' }
+
 function SickStandard() {
   const an = useOffice(s => s.analyst)
   const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
-  if (!an?.sickStandard) return null
+  const [error, setError] = useState('')
+  const std = an?.sickStandard as HealthStandard | undefined
+  if (!std?.sides) return null
+  const v = (k: string, cur: number) => draft[k] ?? String(cur)
+  const set = (k: string, x: string) => setDraft({ ...draft, [k]: x })
+  const save = () => {
+    const sides: Record<string, { bounds: number[]; weight: number }> = {}
+    for (const [k, s] of Object.entries(std.sides)) {
+      sides[k] = { bounds: s.bounds.map((b, i) => Number(v(`${k}.${i}`, b))), weight: Number(v(`${k}.w`, s.weight)) }
+    }
+    setBusy(true); setError('')
+    officeClient.setSickStandard({ sides, sehatPct: Number(v('sehat', std.sehatPct)), kurangPct: Number(v('kurang', std.kurangPct)) })
+      .then(() => setDraft({})).catch(e => setError((e as Error).message)).finally(() => setBusy(false))
+  }
+  const zones: Zone[] = ['Red', 'Orange', 'Yellow', 'Green', 'White']
   return (
-    <details className="mt-2"><summary>Standar resto sakit (4 sisi) — {an.sickStandardOfficial ? 'ditetapkan Bos' : 'SEMENTARA, belum ditetapkan perusahaan'}</summary>
+    <details className="mt-2"><summary>Standar resto sehat — {std.source}</summary>
+      <p className="muted">Setiap sisi masuk zona → poin (Merah 1 … Putih 5) × bobot; capaian = Σ(bobot × poin) ÷ 5.
+        SEHAT ≥ {std.sehatPct}%, KURANG SEHAT ≥ {std.kurangPct}%, di bawahnya TIDAK SEHAT. Omset dalam Rupiah per hari, sisi lain % dari omset.</p>
+      <table className="plan-table std-table">
+        <thead><tr><th>Sisi</th>{zones.map(z => <th key={z}><ZoneChip z={z} /></th>)}<th>Bobot %</th></tr></thead>
+        <tbody>{Object.entries(std.sides).map(([k, s]) => (
+          <tr key={k}><td>{s.label}</td>
+            {s.bounds.map((b, i) => <td key={i}>{OP_TEXT[s.op]} <input className="pixel-input" type="number" disabled={!isBos} value={v(`${k}.${i}`, b)} onChange={e => set(`${k}.${i}`, e.target.value)} /></td>)}
+            <td>{LAST_TEXT[s.op]} {v(`${k}.3`, s.bounds[3])}</td>
+            <td><input className="pixel-input" type="number" disabled={!isBos} value={v(`${k}.w`, s.weight)} onChange={e => set(`${k}.w`, e.target.value)} /></td></tr>))}</tbody>
+      </table>
       <div className="std-grid">
-        {Object.entries(an.sickStandard).map(([k, v]) => (
-          <label key={k}>{an.sickLabels?.[k] ?? k}
-            <input className="pixel-input" type="number" disabled={!isBos} value={draft[k] ?? String(v)} onChange={ev => setDraft({ ...draft, [k]: ev.target.value })} /></label>
-        ))}
-        <button className="pixel-btn small" disabled={!isBos || busy}
-          onClick={() => { setBusy(true); officeClient.setSickStandard(Object.fromEntries(Object.entries({ ...Object.fromEntries(Object.entries(an.sickStandard).map(([k, v]) => [k, String(v)])), ...draft }).map(([k, v]) => [k, Number(v)]))).finally(() => { setBusy(false); setDraft({}) }) }}>
-          Tetapkan sebagai standar perusahaan</button>
+        <label>SEHAT bila capaian ≥ (%)<input className="pixel-input" type="number" disabled={!isBos} value={v('sehat', std.sehatPct)} onChange={e => set('sehat', e.target.value)} /></label>
+        <label>KURANG SEHAT bila capaian ≥ (%)<input className="pixel-input" type="number" disabled={!isBos} value={v('kurang', std.kurangPct)} onChange={e => set('kurang', e.target.value)} /></label>
+        <button className="pixel-btn small" disabled={!isBos || busy || !Object.keys(draft).length} onClick={save}>Simpan & analisis ulang</button>
+        {an?.sickStandardChanged && <button className="pixel-btn small" disabled={!isBos || busy}
+          onClick={() => { setBusy(true); officeClient.setSickStandard({ reset: true }).finally(() => { setBusy(false); setDraft({}) }) }}>Kembalikan ke standar perusahaan</button>}
       </div>
+      {error && <p className="text-red-400">⚠ {error}</p>}
     </details>
   )
 }

@@ -59,8 +59,8 @@ Prioritas: **A** = dibutuhkan untuk mendeteksi masalah · **B** = untuk merancan
 
 | # | Data | Kolom inti yang dicari | Periode / frekuensi | Prioritas | Status |
 |---|---|---|---|---|---|
-| 1 | **PnL simulasi per outlet** (contoh + dokumentasi API) | outlet, periode, omset, COGS, rincian expense per pos, net profit | per bulan (per minggu bila ada), minimal 3–6 bulan ke belakang | A | ❌ |
-| 2 | **Standar/ambang perusahaan** untuk 4 sisi resto sakit | target omset, batas COGS %, batas expense %, margin bersih minimal | sekali (diperbarui bila berubah) | A | ❌ |
+| 1 | **PnL simulasi per outlet** | sheet DATA RESTO dari "REKAP SIMULASI ALL RESTO" (omset/hari, COGS %, expend %, % profit, nominal profit, jumlah hari, SPV, ACM) — ekspor .xlsx dulu, API nanti | setiap pembaruan; arsip bulan-bulan sebelumnya untuk tren | A | format ✅, unggah ❌ |
+| 2 | **Standar resto sehat** | zona, poin, bobot, batas status (sheet STATUS) | sekali (diperbarui bila berubah) | A | ✅ terpasang |
 | 3 | **Target bulanan** per outlet / wilayah | outlet, bulan, target omset (dan target lain bila ada) | per bulan | A | ❌ |
 | 4 | **Laporan penjualan produk** (sudah ada formatnya) | sesuai ekspor WIT | harian, **minimal 3 bulan**, idealnya 12 bulan | A | 23 hari |
 | 5 | **Stok akhir resto & gudang** | lokasi, item, qty, satuan, nilai/harga, tanggal, kedaluwarsa (bila ada) | harian/mingguan, 1–3 bulan | A | ❌ |
@@ -118,7 +118,7 @@ dua kali; angkanya diperbarui.
 
 | # | Detektor | Data | Aturan awal **[ASUMSI]** — bisa diubah Bos |
 |---|---|---|---|
-| D1 | **Resto sakit** | PnL simulasi (+ penjualan) | Dinilai dari **4 sisi** PnL (§4.1); sakit bila salah satu sisi di luar standar perusahaan |
+| D1 | **Resto sakit** | PnL simulasi | Standar perusahaan (§4.1): zona per sisi → poin × bobot → capaian; masalah bila **KURANG SEHAT** atau **TIDAK SEHAT** |
 | D2 | **Tidak capai target bulan ini** | penjualan harian + target bulanan | Proyeksi akhir bulan = omset sejauh ini + rata-rata harian (dengan pola hari dalam minggu) × sisa hari; masalah bila proyeksi < target. Dicek setiap hari |
 | D3 | **Omset turun** | penjualan | Per outlet / wilayah / kanal / produk: minggu ini vs rata-rata 4 minggu sebelumnya turun > ambang |
 | D4 | **Stok menumpuk** | stok akhir + penjualan | Hari persediaan (stok ÷ rata-rata pemakaian harian) > ambang, atau mendekati kedaluwarsa. Resto & gudang |
@@ -126,19 +126,37 @@ dua kali; angkanya diperbarui.
 | D6 | **Ancaman kompetitor** | riset Scout | Promo/produk kompetitor baru di wilayah yang menyasar kategori yang sama |
 | D7 | **Peluang momen** | kalender | Momen besar mendatang (Ramadan, Lebaran, gajian, …) — dari M6b |
 
-### 4.1 Resto sakit — 4 sisi (keputusan #8)
-Resto sakit ditentukan dari PnL simulasi per outlet, dilihat dari empat sisi. Sisi yang bermasalah menentukan
-**jenis program** yang dicari, karena penyebabnya berbeda:
+### 4.1 Resto sakit — 4 sisi (keputusan #8, #9)
+Resto sakit ditentukan dari PnL simulasi per outlet, dilihat dari empat sisi, memakai **standar perusahaan** (sheet
+STATUS pada "2026.11 REKAP SIMULASI ALL RESTO"):
 
-| Sisi | Ukuran | Sakit bila **[ASUMSI — ambang mengikuti standar perusahaan]** | Arah program |
+| Sisi | Ukuran | Merah (1) | Oranye (2) | Kuning (3) | Hijau (4) | Putih (5) | Bobot |
+|---|---|---|---|---|---|---|---|
+| **Omset** | omset per hari | ≤ 2.000.000 | ≤ 3.500.000 | ≤ 5.500.000 | ≤ 9.000.000 | > 9.000.000 | 40% |
+| **COGS** | % omset | ≥ 73 | ≥ 71 | ≥ 70 | ≥ 68 | < 68 | 30% |
+| **Biaya** (expense) | % omset | > 25 | > 23 | > 20 | > 15 | ≤ 15 | 15% |
+| **Profit** (net) | % omset | ≤ 5 | ≤ 6 | ≤ 8 | ≤ 10 | > 10 | 15% |
+
+**Capaian** = Σ(bobot × poin) ÷ 5 → **SEHAT** ≥ 75% · **KURANG SEHAT** 50–75% · **TIDAK SEHAT** < 50%.
+
+Dicek terhadap seluruh baris DATA RESTO Nov 2026: zona dan capaian cocok, kecuali satu baris yang zona biayanya di
+sheet tampak salah ketik. Bila status di sheet berbeda dengan hitungan,
+kartu dan ringkasan menandainya. Bos dapat mengubah batas zona, bobot, dan batas status (dan mengembalikannya).
+
+Sisi berzona Merah/Oranye/Kuning menentukan **jenis program** yang dicari, karena penyebabnya berbeda; tujuan program
+adalah capaian ≥ 75% (SEHAT), dengan target per sisi = masuk zona Hijau:
+
+| Sisi | Ukuran | Bermasalah bila | Arah program |
 |---|---|---|---|
 | **Omset** | omset vs target bulanan, vs bulan lalu, vs outlet sejenis | di bawah target / turun dari periode sebelumnya | menaikkan transaksi: promo, event, kampanye lokal, aktivasi online |
 | **Expense** (biaya operasional) | expense ÷ omset, rincian per pos (gaji, sewa, utilitas, marketing, komisi ojol, …) | rasio di atas standar atau pos tertentu melonjak | efisiensi: jam operasional, penjadwalan tenaga, renegosiasi biaya |
 | **COGS** | COGS ÷ omset aktual vs COGS teoretis dari resep/HPP | di atas standar atau jauh di atas teoretis (indikasi waste/kebocoran/harga bahan naik) | kontrol bahan: stok, resep, waste, penyesuaian harga/menu |
 | **Net profit** | laba bersih & margin bersih | rugi atau margin di bawah batas | kombinasi dari sisi yang paling menekan laba |
 
-Setiap kartu resto sakit menampilkan keempat sisi berdampingan (nilai, standar, selisih, tren 3 periode), supaya
-Bos langsung melihat **kenapa** resto itu sakit — bukan hanya bahwa ia sakit.
+Setiap kartu resto sakit menampilkan status & capaian, ACM/SPV, keempat sisi (nilai, zona, poin × bobot, target zona
+hijau) dan tren 3 periode, supaya Bos langsung melihat **kenapa** resto itu sakit — bukan hanya bahwa ia sakit. Di atas
+daftar masalah ada **Kesehatan resto**: jumlah SEHAT / KURANG / TIDAK SEHAT, tabel per ACM (seperti LIVE COUNT), dan
+daftar semua resto dengan zona tiap sisi.
 
 ### Diagnosis (sebelum merancang program)
 Untuk tiap masalah, Analis memecah penyebabnya dari data transaksi agar programnya tepat sasaran:
@@ -396,6 +414,69 @@ Aturan umum:
 - Catatan: detektor "omset turun" membandingkan dengan 28 hari sebelumnya — omset yang **terus** rendah lama-lama tidak
   lagi terbaca "turun". Untuk itu ada proyeksi target bulanan & resto sakit (PnL), yang membandingkan dengan target/standar.
 
+### Penyesuaian dengan "REKAP SIMULASI ALL RESTO" (25 Nov 2026)
+- `bridge/health.py` — standar perusahaan (zona → poin → bobot → capaian → status), dapat diubah Bos
+  (`PUT /bridge/standards/sick` dengan `sides`/`sehatPct`/`kurangPct`, atau `{"reset": true}`). Persen dibandingkan pada
+  2 desimal, sama seperti tampilan sheet. Standar lama sementara (COGS 40% dst.) dihapus.
+- Importir (`opsdata.parse_sim`): sheet DATA RESTO / DATA RESTO NGEUMI / DATA RESTO DSRUPUT dikenali walau header-nya di
+  bawah baris judul kelompok dan nama kolom berulang (OMSET ×4, COGS ×2, EXPEND ×2) — kolom dibedakan dari isinya
+  (tanggal, teks zona, omset per hari vs total). Angka format Indonesia (923.919 · 71,07%) dan ekspor .xlsx (tanggal
+  serial, persen pecahan) sama-sama terbaca. Disimpan: persen per sisi, omset/hari, jumlah hari, COGS BOM, status &
+  capaian dari sheet (untuk pembanding); Rupiah diturunkan dari persen untuk laporan. Brand dari nama sheet.
+- **Resto → SPV → ACM** (`outlet_org`): dari DATA RESTO dan DATABASE AREA COVER. Nama pendek di sheet ("AIR DINGIN")
+  dicocokkan dengan nama outlet penjualan ("PADANG - AIR DINGIN") untuk wilayahnya.
+- Analis: `health_rows` (periode terbaru tiap resto) → ringkasan per ACM (`healthSummary`, `healthRows`) → masalah untuk
+  yang tidak SEHAT (TIDAK SEHAT → tingkat tinggi, KURANG SEHAT → sedang; dampak = rugi per hari).
+- Program: baseline omset per hari dari sisi omset; kontrol bahan menghitung kelebihan COGS terhadap batas zona hijau;
+  tujuan = capaian ≥ 75%. Pengawalan: progres = kenaikan capaian menuju 75%; tercapai bila resto SEHAT.
+- Laporan PDF/Excel: tabel sisi berisi nilai, zona, poin × bobot, target zona hijau; judul memuat capaian, ACM, SPV.
+- UI tab Masalah: **Kesehatan resto** (jumlah per status, tabel per ACM yang bisa diklik untuk menyaring, daftar semua
+  resto dengan zona), filter ACM, tabel zona di kartu, editor **Standar resto sehat**.
+- Belum: REKAP OMSET RESTO (omset harian per resto) & STATUS SINKRONASI HARIAN belum dibaca (omset harian sudah dari
+  laporan penjualan WIT); Ngeumi & D'Sruput ikut dinilai dengan standar yang sama — perlu dikonfirmasi apakah standarnya
+  sama. Akses langsung ke Google Sheet belum ada (unggah ekspor .xlsx; nanti akun layanan/API).
+- Uji: 3 tes baru (zona & bobot perusahaan + ubah/kembalikan standar, sheet DATA RESTO lengkap dengan baris judul &
+  angka format Indonesia, DATABASE AREA COVER) + API; 158 tes bridge lulus stabil 3×. Diuji langsung di UI dengan data
+  contoh (bukan data perusahaan).
+
+### Google Sheets sebagai sumber data (25 Nov 2026)
+- Data asli perusahaan ada di Google Sheets dan diisi resto setiap hari → diperlakukan seperti API (keputusan #10).
+  `bridge/gsheets.py`: login OAuth akun Bos (client *Desktop app*, PKCE, scope **spreadsheets.readonly** saja — token
+  dengan izin lebih dari baca ditolak), refresh token & client secret hanya di SQLite lokal. `SheetsReader` ≤ 50
+  permintaan/menit dengan backoff 429/5xx. `GoogleSync`: rekap (DATA RESTO, NGEUMI, DSRUPUT, DATABASE AREA COVER) → rak
+  yang sama dengan unggahan; link per resto diambil dari *smart chip* kolom A; file resto dibaca ulang bila tanggal update
+  di rekap berubah atau sudah > 24 jam. Jadwal default 1 jam (bisa 30 mnt – 1 hari). Sumber tercatat sebagai
+  `GS-REKAP` (type `gsheet`); menghapusnya membersihkan semua baris `GS-*`.
+- `bridge/gsresto.py`: template file *PNL SIMULASI* per resto → `stock_snapshot` (INPUT DATA SO), `stock_move` masuk
+  (INPUT ORDER) & pakai (INPUT DATA BOM), `item_variance` (Lap Data Order & Data Stock: stok awal, order, stok akhir,
+  terpakai vs WIT, selisih Rp), `pnl_line` (Lap Laba_Rugi Harian), `outlet_daily` (TC/APC harian), `resto_file` (COGS
+  BOM, status OVER/UNDER USE, update SO). Lokasi = nama lengkap "KOTA - RESTO" (sama dengan laporan penjualan).
+- **Tidak ada stok gudang utama** (keputusan #11): stok menumpuk per resto (SO ÷ pemakaian BOM); transfer stok =
+  antar-resto **sekota** yang persediaannya < 7 hari (jumlah = kelebihan vs kebutuhan 7 hari penerima).
+- Resto sakit kini memuat: tanggal input omset terakhir (tertinggal ≥ 3 hari ditandai), selisih bahan terbesar, biaya
+  terbesar, dan catatan "stok akhir belum diisi" (COGS PnL tanpa persediaan akhir) dengan COGS BOM sebagai pembanding.
+  Program kontrol bahan menyebut bahan dengan selisih terbesar.
+- Endpoint: `GET /bridge/google`, `PUT /bridge/google/client`, `POST /bridge/google/auth/start`,
+  `GET /bridge/google/callback`, `DELETE /bridge/google/auth`, `PUT /bridge/google/config`, `POST /bridge/google/sync`.
+- **Semua yang ada di sheet ditarik** (keputusan #12). `bridge/gsdash.py` — dashboard yang ditautkan di LIVE COUNT
+  (ditemukan otomatis dari *smart chip*): DATA STATUS RESTO (tab per bulan → `pnl_outlet` riwayat, nama resto
+  disamakan dengan nama di rekap), SEARCHING BAR APC/TC (tab per bulan → `outlet_daily` + `master_outlet` per AREA),
+  MARGIN PENJUALAN PRODUK (DB PENJUALAN → `product_month` + `price_region`; MARGIN PENJUALAN OFFLINE/ONLINE →
+  `outlet_margin`). Bulan lampau dibaca sekali, bulan berjalan & lalu diperbarui harian; bulan berjalan status resto
+  datang dari rekap. REKAP PENGGUNAAN BAHAN BAKU dilewati (turunan data order/BOM yang sudah ditarik per resto).
+  File resto kini juga: INPUT OMSET (RESTO) → `outlet_channel_daily` (omset per kanal per hari) dan TARGET OMSET PER
+  BULAN / HARIAN → `target_monthly` (hanya bila diisi).
+- View `omset_daily`: omset harian per outlet = WIT (bila ada untuk tanggal itu) + omset harian dari sheet untuk
+  tanggal lainnya. Deteksi omset turun, proyeksi target, pengawalan program, dan baseline program memakai view ini,
+  sehingga Analis berjalan dengan riwayat setahun walau tanpa unggahan WIT. Diagnosis per produk/jam/kanal tetap dari WIT.
+- Margin kotor program: margin penjualan offline resto (dashboard) > PnL resto > median menu wilayah > asumsi.
+- **Kekurangan data** (`bridge/gaps.py`): setiap masalah (`dataGaps`) dan program (asumsi & harga asumsi) menyebut data
+  yang membuatnya lebih tepat — data, untuk apa, dari mana. Tampil di kartu masalah & program (💡) dan sebagai bagian
+  *Agar lebih tepat, dibutuhkan data* di laporan PDF/Excel. Daftar kebutuhan: "Omset & transaksi harian per resto"
+  (dari sheet) ditambahkan; laporan WIT turun ke prioritas B (pelengkap diagnosis).
+- Uji: parser template resto, sinkron dengan pembaca palsu (rekap → file → rak → Analis → transfer antar-resto,
+  file tidak dibaca ulang bila tidak berubah, hapus sumber), OAuth (hanya baca, secret tidak bocor ke snapshot).
+
 ## 12. Keputusan & pertanyaan
 
 ### Keputusan (24 Nov 2026)
@@ -409,6 +490,10 @@ Aturan umum:
 | 6 | Format laporan | **PDF dan Excel**, sebisa mungkin **sama dengan format laporan perusahaan** saat ini |
 | 7 | Riset kompetitor | **Saat dibutuhkan**, maksimal sekali sehari per wilayah |
 | 8 | Resto sakit | Dinilai dari **omset, expense, COGS, dan net profit** (§4.1) |
+| 9 | Standar resto sehat | Mengikuti **standar perusahaan** di "REKAP SIMULASI ALL RESTO" (zona, poin, bobot 40/30/15/15, SEHAT ≥ 75%) dan formatnya (25 Nov 2026) |
+| 10 | Sumber data | Google Sheets perusahaan dibaca langsung secara berkala (hanya baca) dengan akun Google Bos |
+| 11 | Stok | Tidak ada stok gudang utama; stok per resto, transfer antar-resto |
+| 12 | Kelengkapan data | Semua kolom yang ada di sheet ditarik; data yang tidak ada tidak menghentikan sistem — laporan ke Bos menyebut data apa yang membuatnya lebih optimal |
 
 ### Masih terbuka (tidak memblokir M7a)
 1. **API PnL simulasi & stok**: dari sistem mana, kolom apa saja, per hari atau per bulan? Contoh respons/berkas akan

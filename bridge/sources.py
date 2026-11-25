@@ -291,6 +291,10 @@ class Sources:
                     break
             if self.shelver:
                 self.shelver.purge(sid)
+                if src.get("type") == "gsheet":            # rows of every per-resto Google file
+                    from .gsheets import PREFIX
+                    self.shelver.purge_prefix(PREFIX)
+                    self.store.set_setting("googleFiles", None)
             if src.get("path"):
                 Path(src["path"]).unlink(missing_ok=True)
         await asyncio.to_thread(purge)

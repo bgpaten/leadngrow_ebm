@@ -26,6 +26,10 @@ def data_needs(store: Store, readiness: Any = None, design: Any = None) -> dict[
     q = lambda sql, *a: store._conn.execute(sql, a).fetchall()  # noqa: E731
     with store._lock:
         lo, hi, days = q("SELECT MIN(date), MAX(date), COUNT(DISTINCT date) FROM sales_cover")[0]
+        try:
+            slo, shi, sdays = q("SELECT MIN(date), MAX(date), COUNT(DISTINCT date) FROM outlet_daily WHERE omset_wit > 0")[0]
+        except Exception:  # noqa: BLE001 — shelves not created in this process
+            slo, shi, sdays = None, None, 0
         dates = {r[0] for r in q("SELECT DISTINCT date FROM sales_cover")}
         forms = q("SELECT title, region, period FROM promo_form")
         packages = q("SELECT COUNT(*) FROM promo_package")[0][0]
@@ -58,28 +62,43 @@ def data_needs(store: Store, readiness: Any = None, design: Any = None) -> dict[
                 "detail": detail, "how": how + (f" Template: {', '.join(TEMPLATES[tpl])}." if tpl else ""),
                 "template": f"/bridge/templates/{tpl}.csv" if tpl else None}
 
-    sales_status = "ada" if days >= 365 else "sebagian" if days else "belum"
+    sales_status = "ada" if days >= 365 else "sebagian" if days or sdays else "belum"
+    omset_status = "ada" if sdays >= 300 or days >= 365 else "sebagian" if sdays or days else "belum"
     items = [
         item(1, "pnl", "PnL simulasi per outlet", "A", "Resto sakit dari omset, expense, COGS, net profit",
              "ada" if _table_rows(store, "pnl_outlet") else "belum",
              (f"{_table_rows(store, 'pnl_outlet')} baris PnL" if _table_rows(store, "pnl_outlet") else "belum ada di arsip"),
-             "Contoh berkas + dokumentasi API. Kolom: outlet, periode, omset, COGS, expense per pos, net profit; 3–6 bulan."),
-        item(2, "sick_standard", "Standar resto sakit (4 sisi)", "A", "Ambang resto sakit",
-             "ada" if store.get_setting("sickStandard") else "belum",
-             "ditetapkan Bos" if store.get_setting("sickStandard") else "belum ditetapkan — sementara memakai nilai awal",
-             "Target omset, batas COGS %, batas expense %, margin bersih minimal."),
+             "Hubungkan Google Sheets di Pusat Data dan isi link 'REKAP SIMULASI ALL RESTO' — rekap & file tiap resto "
+             "ditarik berkala (hanya baca). Alternatif: unduh .xlsx lalu unggah."),
+        item(2, "sick_standard", "Standar resto sehat (zona, poin, bobot)", "A", "Status SEHAT / KURANG / TIDAK SEHAT",
+             "ada", "diubah Bos (awal: standar perusahaan)" if store.get_setting("sickStandard")
+             else "standar perusahaan (sheet STATUS): bobot omset 40, COGS 30, biaya 15, profit 15; SEHAT ≥ 75%",
+             "Bila standar perusahaan berubah, ubah di tab Masalah → Standar resto sehat."),
+        item(2.5, "area_cover", "Resto → SPV → ACM", "A", "Masalah & prioritas per ACM",
+             "ada" if _table_rows(store, "outlet_org") else "belum",
+             (f"{_table_rows(store, 'outlet_org')} resto" if _table_rows(store, "outlet_org") else "belum ada di arsip"),
+             "Ikut terbaca dari DATA RESTO / DATABASE AREA COVER (kolom RESTO, SPV, ACM)."),
         item(3, "target", "Target bulanan per outlet/wilayah", "A", "Proyeksi omset akhir bulan",
              "ada" if _table_rows(store, "target_monthly") else "belum",
-             (f"{_table_rows(store, 'target_monthly')} baris target" if _table_rows(store, "target_monthly") else "belum ada di arsip"),
-             "Kolom: outlet (atau wilayah), bulan, target omset."),
-        item(4, "sales", "Laporan penjualan produk (format WIT)", "A",
-             "Tren, musim, omset turun, produk lemah, penilaian promo lama", sales_status,
-             (f"{days} hari ({lo} – {hi}); butuh ±15 bulan (Sep 2025 – sekarang)" if days else "belum ada"),
-             "Satu berkas per bulan, format sama dengan 'Penjualan Produk 01 November 2026'."),
-        item(5, "stock", "Stok akhir resto & gudang", "A", "Stok menumpuk, transfer stok",
+             (f"{_table_rows(store, 'target_monthly')} resto/wilayah punya target" if _table_rows(store, "target_monthly")
+              else "belum ada — kolom TARGET OMSET PER BULAN di file resto masih kosong"),
+             "Isi TARGET OMSET PER BULAN di sheet INPUT OMSET (RESTO) tiap file resto — otomatis terbaca. Tanpa target, "
+             "sistem tetap jalan (resto sakit & omset turun), hanya proyeksi capaian target yang tidak dihitung."),
+        item(3.5, "omset_daily", "Omset & transaksi harian per resto (setahun)", "A",
+             "Tren, musim, omset turun, proyeksi akhir bulan, pengawalan program", omset_status,
+             (f"{sdays} hari dari sheet ({slo} – {shi})" if sdays else "belum ada") + (f"; {days} hari dari WIT" if days else ""),
+             "Otomatis dari dashboard SEARCHING BAR APC/TC (Google Sheets)."),
+        item(4, "sales", "Laporan penjualan produk harian (format WIT)", "B",
+             "Diagnosis per produk, jam & kanal; produk lemah; penilaian promo lama", sales_status,
+             (f"{days} hari ({lo} – {hi})" if days else "belum ada")
+             + ("; ringkasan produk per bulan ada dari dashboard margin" if _table_rows(store, "product_month") else ""),
+             "Ekspor WIT harian (dengan TanggalTransaksi & Kasir). Tanpa ini sistem tetap jalan memakai omset harian & "
+             "ringkasan produk bulanan dari sheet; yang hilang hanya penyebab per produk/jam."),
+        item(5, "stock", "Stok resto (stok opname harian)", "A", "Stok menumpuk, transfer antar-resto",
              "ada" if _table_rows(store, "stock_snapshot") else "belum",
              (f"{_table_rows(store, 'stock_snapshot')} baris stok" if _table_rows(store, "stock_snapshot") else "belum ada di arsip"),
-             "Kolom: lokasi (resto/gudang), item, qty, satuan, nilai, tanggal, kedaluwarsa (bila ada); harian/mingguan."),
+             "Otomatis dari file PnL simulasi tiap resto (sheet INPUT DATA SO) setelah Google Sheets dihubungkan di "
+             "Pusat Data. Perusahaan belum punya stok gudang utama — tidak diperlukan; transfer dihitung antar-resto."),
         item(6, "price_dates", "Tanggal berlaku kenaikan harga", "A", "Harga & HPP yang benar per periode",
              "belum", (f"daftar harga ada ({', '.join(price_sheets[:3])}{'…' if len(price_sheets) > 3 else ''}), tanggal berlakunya tidak"
                        if price_sheets else "belum ada"),
@@ -89,10 +108,10 @@ def data_needs(store: Store, readiness: Any = None, design: Any = None) -> dict[
              (f"{unassigned} outlet penjualan belum punya wilayah; jam operasional & status belum ada" if rd.get("regions")
               else "belum ada sheet Target"),
              "Kolom: outlet, wilayah, area, kota, jam buka–tutup, status, tanggal buka."),
-        item(8, "stock_moves", "Mutasi stok (masuk, pakai, transfer, waste)", "B", "Program penghabis/transfer stok",
+        item(8, "stock_moves", "Order masuk & pemakaian BOM per resto", "B", "Hari persediaan, program penghabis/transfer stok",
              "ada" if _table_rows(store, "stock_move") else "belum",
              (f"{_table_rows(store, 'stock_move')} baris mutasi" if _table_rows(store, "stock_move") else "belum ada di arsip"),
-             "Kolom: lokasi, item, jenis mutasi, qty, tanggal."),
+             "Otomatis dari file resto (INPUT ORDER & INPUT DATA BOM) lewat Google Sheets."),
         item(9, "hpp", "HPP & harga per wilayah", "B", "Perhitungan Finance",
              "ada" if hpp_menu and not hpp_missing else "sebagian" if hpp_menu else "belum",
              f"{hpp_missing} dari {hpp_menu} menu terjual belum punya HPP" if hpp_menu else "menunggu laporan penjualan",
@@ -120,6 +139,8 @@ def data_needs(store: Store, readiness: Any = None, design: Any = None) -> dict[
         item(16, "social", "Ekspor insight media sosial", "C", "Engagement di PDCA", "ada" if social else "belum",
              f"{social} baris" if social else "belum ada", "Ekspor CSV/XLSX Meta/TikTok: tanggal, platform, reach, impressions, engagement."),
     ]
+    for n, i in enumerate(items, start=1):
+        i["no"] = n
     open_ = [i for i in items if i["status"] != "ada"]
     return {"items": items, "open": len(open_), "openA": sum(1 for i in open_ if i["priority"] == "A"),
             "asOf": date.today().isoformat()}

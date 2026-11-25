@@ -168,6 +168,53 @@ Cabang:
 
 Buka lewat tab **DATA**, objek di Ruang Arsip, atau dengan menyeret berkas ke lantai kantor.
 
+### 7.0 Google Sheets — data asli perusahaan (Bos)
+Data operasional perusahaan diisi resto setiap hari di Google Sheets. Sistem membacanya langsung, seperti sebuah API,
+dengan izin **hanya baca**: Google sendiri menolak setiap perubahan, jadi isi sheet tidak mungkin berubah karena sistem.
+
+**Yang ditarik**
+| Dari | Isi | Dipakai untuk |
+|---|---|---|
+| REKAP SIMULASI ALL RESTO → DATA RESTO (+ NGEUMI, DSRUPUT), DATABASE AREA COVER | PnL simulasi per resto, SPV/ACM, tanggal update | Status resto sehat, ringkasan per ACM |
+| File *PNL SIMULASI* tiap resto (link di kolom LINK FILE) | stok opname harian, order masuk, pemakaian BOM, selisih bahan, rincian biaya, TC/APC harian, omset per kanal, target bulanan (bila diisi) | Stok menumpuk, transfer antar-resto, kontrol bahan, efisiensi, proyeksi target |
+| Dashboard di LIVE COUNT → *DATA STATUS RESTO* | status & 4 sisi PnL tiap resto per bulan (Jan – bulan lalu) | Tren resto sakit |
+| *SEARCHING BAR APC/TC* | omset, TC, APC harian semua resto (Jan – sekarang) | Omset turun, musim, proyeksi akhir bulan, pengawalan program — tanpa perlu unggah WIT |
+| *MARGIN PENJUALAN PRODUK* | produk per resto per bulan (qty, sales, HPP, margin), margin resto online/offline | Margin kotor program, HPP per wilayah |
+
+Bulan yang sudah lewat dibaca sekali; bulan berjalan & bulan lalu dibaca ulang setiap hari. *REKAP PENGGUNAAN BAHAN BAKU*
+tidak dibaca dua kali karena isinya sudah datang dari file resto (order & BOM).
+
+File resto hanya dibaca ulang bila tanggal update-nya di rekap berubah (dan sekali sehari untuk berjaga-jaga), sehingga
+tetap di bawah batas Google (±50 file per menit). Perusahaan tidak punya stok gudang utama: stok dihitung per resto dan
+transfer stok diusulkan **antar-resto di kota yang sama**.
+
+**Menyiapkan (sekali, ±10 menit)**
+1. Buka <https://console.cloud.google.com> dengan akun Google yang bisa membuka file-file tersebut → buat project
+   (mis. *leadngrow*).
+2. *APIs & Services → Library* → cari **Google Sheets API** → **Enable**.
+3. *APIs & Services → OAuth consent screen* → User type **External** → isi nama aplikasi & email → pada *Scopes* tidak
+   perlu menambah apa pun → *Test users*: tambahkan email Anda. Agar login tidak kedaluwarsa tiap 7 hari, setelah selesai
+   klik **Publish app** (aplikasi pribadi; Google akan menampilkan peringatan "belum diverifikasi" saat login — pilih
+   *Lanjutkan*).
+4. *APIs & Services → Credentials → Create credentials → OAuth client ID* → tipe **Desktop app** → salin **Client ID** dan
+   **Client secret**.
+5. Di kantor: Pusat Data → **1 · Integrasi API** → bagian *Google Sheets* → tempel Client ID & secret → **Simpan OAuth
+   client** (disimpan di server, tidak pernah dikirim ke browser). Alternatif: isi `GOOGLE_CLIENT_ID` dan
+   `GOOGLE_CLIENT_SECRET` di `bridge/.env`.
+6. Klik **Hubungkan Google (hanya baca)** → pilih akun → setujui izin *melihat spreadsheet Google Anda*. Sistem menolak
+   bila izin yang diberikan lebih dari baca.
+7. Tempel link *REKAP SIMULASI ALL RESTO* → **Simpan link rekap** → **↻ Tarik sekarang**. Tarikan pertama membaca semua
+   file resto (±5 menit untuk ±250 file); berikutnya otomatis sesuai jadwal (*Tarik setiap*, default 1 jam).
+
+**Sistem tetap berjalan dengan data yang ada.** Bila sebuah data tidak tersedia (mis. target bulanan belum diisi,
+laporan WIT per transaksi tidak diunggah, tanggal kedaluwarsa tidak dicatat), analisis tetap dibuat dari data lain, dan
+setiap kartu masalah, kartu program, serta laporan PDF/Excel memuat bagian **💡 Agar lebih optimal, butuh data**: data
+apa, untuk apa, dan dari mana. Ringkasan seluruhnya ada di Pusat Data → Kecukupan → *Data yang dibutuhkan sistem*.
+
+Status tarikan (file dibaca / tidak berubah / gagal, jumlah baris per rak) tampil di panel yang sama; file yang gagal
+dibaca disebutkan namanya. **Putuskan** mencabut izin di Google. Menghapus sumber "Google Sheets" di daftar sumber
+menghapus semua baris yang ditariknya dari arsip.
+
 ### 7.1 Tab 1 · Integrasi API (Bos)
 1. Isi **Nama koneksi**, **URL** (`https://…`), **jenis auth** (Bearer / API Key / Basic `user:pass` /
    Tanpa auth), **token**, dan **polling** (per jam / harian / realtime).
@@ -296,7 +343,7 @@ juga mendeteksi:
 
 | Jenis | Data | Kapan muncul |
 |---|---|---|
-| **Resto sakit** | PnL simulasi | salah satu dari 4 sisi di luar standar: omset (di bawah target / turun), COGS % omset, expense % omset, net profit (rugi / margin rendah). Kartu menampilkan keempat sisi dan arah programnya |
+| **Resto sakit** | PnL simulasi (sheet DATA RESTO) | status **KURANG SEHAT** atau **TIDAK SEHAT** menurut standar perusahaan (zona tiap sisi → poin × bobot → capaian). Kartu menampilkan status, capaian, ACM/SPV, zona keempat sisi, dan arah programnya |
 | **Proyeksi target akhir bulan** | penjualan + target bulanan | omset sejauh ini + perkiraan sisa bulan (pola hari dalam minggu) di bawah target; tampil kebutuhan omset per hari |
 | **Stok menumpuk** | stok akhir (+ mutasi) | persediaan lebih dari 14 hari (resto) / 30 hari (gudang), atau akan kedaluwarsa sebelum terpakai |
 
@@ -322,9 +369,26 @@ kolom tanda tangan). Kampanye promo di Baki Persetujuan juga punya **⬇ PDF / �
 dengan kolom seperti formulir perusahaan; Excel-nya berisi sheet Promo, Target, dan Budget. Nama pemohon dan kolom tanda
 tangan diambil dari formulir promo perusahaan di arsip.
 
-**Standar resto sakit** diatur Bos di bagian *Standar resto sakit (4 sisi)*. Sebelum ditetapkan, sistem memakai nilai
-awal sementara dan menuliskannya di setiap kartu. Data PnL/target/stok juga bisa ditarik lewat **Integrasi API**
-asalkan nama kolomnya sama dengan template.
+**Kesehatan resto & standarnya.** Unggah ekspor *REKAP SIMULASI ALL RESTO* (Google Sheets → File → Download → Microsoft
+Excel .xlsx) di Pusat Data; sheet DATA RESTO (juga DATA RESTO NGEUMI / DSRUPUT dan DATABASE AREA COVER) langsung
+dikenali. Tab Masalah lalu menampilkan **Kesehatan resto**: jumlah SEHAT / KURANG SEHAT / TIDAK SEHAT, tabel per ACM
+(klik ACM untuk menyaring), dan daftar semua resto dengan zona tiap sisi. Standarnya sama dengan sheet STATUS:
+
+| Sisi | Ukuran | Merah (1) | Oranye (2) | Kuning (3) | Hijau (4) | Putih (5) | Bobot |
+|---|---|---|---|---|---|---|---|
+| **Omset** | omset per hari | ≤ 2.000.000 | ≤ 3.500.000 | ≤ 5.500.000 | ≤ 9.000.000 | > 9.000.000 | 40% |
+| **COGS** | % omset | ≥ 73 | ≥ 71 | ≥ 70 | ≥ 68 | < 68 | 30% |
+| **Biaya** (expense) | % omset | > 25 | > 23 | > 20 | > 15 | ≤ 15 | 15% |
+| **Profit** (net) | % omset | ≤ 5 | ≤ 6 | ≤ 8 | ≤ 10 | > 10 | 15% |
+
+**Capaian** = Σ(bobot × poin) ÷ 5 → **SEHAT** ≥ 75% · **KURANG SEHAT** 50–75% · **TIDAK SEHAT** < 50%.
+
+Bila status di sheet berbeda dengan hasil hitungan standar, sistem menandainya "mohon dicek". Kartu resto sakit juga
+menampilkan **tanggal input omset terakhir** (⚠ bila ≥ 3 hari tertinggal dari resto lain), **selisih bahan baku** terbesar
+(over use, dari file resto), biaya terbesar, dan catatan bila *stok akhir belum diisi* (COGS lalu dihitung tanpa persediaan
+akhir — angka COGS menurut BOM ikut ditampilkan sebagai pembanding). Bos bisa mengubah batas
+zona, bobot, dan batas status di *Standar resto sehat* (tombol *Kembalikan ke standar perusahaan* tersedia). Data
+PnL/target/stok juga bisa ditarik lewat **Integrasi API** asalkan nama kolomnya sama dengan template atau DATA RESTO.
 
 Diagnosis jam & transaksi butuh kolom *TanggalTransaksi* dan *Kasir* di laporan penjualan (format WIT). Laporan yang
 diunggah sebelum fitur ini perlu diunggah ulang.

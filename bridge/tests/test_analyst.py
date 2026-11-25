@@ -122,7 +122,7 @@ class AnalystTest(ResearchBase):
         self.seed()
         n = data_needs(self.store, self.rd)
         by = {i["key"]: i for i in n["items"]}
-        self.assertEqual(len(n["items"]), 16)
+        self.assertEqual(len(n["items"]), 18)
         self.assertEqual(by["sales"]["status"], "sebagian")
         self.assertIn("35 hari", by["sales"]["detail"])
         self.assertEqual(by["pnl"]["status"], "belum")
@@ -138,11 +138,11 @@ class AnalystApiTest(unittest.TestCase):
             with TestClient(create_app(s)) as client:
                 snap = client.get("/bridge/snapshot").json()
                 self.assertIn("problems", snap["analyst"])
-                self.assertEqual(len(snap["needs"]["items"]), 16)
-                self.assertEqual(client.get("/bridge/needs").json()["items"][3]["key"], "sales")
+                self.assertEqual(len(snap["needs"]["items"]), 18)
+                self.assertEqual(client.get("/bridge/needs").json()["items"][5]["key"], "sales")
                 csv = client.get("/bridge/needs.csv")
                 self.assertIn("kebutuhan-data-", csv.headers["content-disposition"])
-                self.assertEqual(len(csv.text.strip().splitlines()), 17)              # header + 16 items
+                self.assertEqual(len(csv.text.strip().splitlines()), 19)              # header + 18 items
                 r = client.post("/bridge/problems/run").json()
                 self.assertIn("rules", r)
                 self.assertEqual(client.put("/bridge/analyst/rules", json={"rules": {"outletDropPct": 5000}}).status_code, 422)

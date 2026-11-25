@@ -533,6 +533,16 @@ small.full { width: 100%; }
 .plan-table tr.sick td { color: #fca5a5; }
 .std-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; align-items: end; font-size: 11.5px; }
 .std-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.data-gaps { font-size: 11.5px; } .data-gaps summary { color: #fbbf24; cursor: pointer; } .data-gaps ul { margin: 4px 0 0 16px; }
+.google-panel { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.zone-chip { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; line-height: 16px; }
+.zone-red { background: #dc2626; color: #fff; } .zone-orange { background: #ea580c; color: #fff; }
+.zone-yellow { background: #facc15; color: #1f2937; } .zone-green { background: #16a34a; color: #fff; }
+.zone-white { background: #f3f4f6; color: #111827; }
+.std-table input.pixel-input { width: 96px; }
+.health-table td small { color: var(--muted); }
+.plan-table tr.clickable { cursor: pointer; } .plan-table tr.clickable:hover td { background: #111827; }
+.plan-table tr.selected td { background: #1e293b; }
 
 /* M7a · Analis & kebutuhan data */
 .sev-low { background: #1e3a8a; color: #bfdbfe; } .sev-info { background: #374151; color: #e5e7eb; }

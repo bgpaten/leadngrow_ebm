@@ -76,10 +76,13 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
                          ("Dampak", f"±{rp((problem or {}).get('impact'))}/hari" if (problem or {}).get("impact") else None),
                      ] if v]})
     if e.get("sides"):
-        sections.append({"heading": "   Resto sakit — 4 sisi PnL", "table": {
-            "headers": ["Sisi", "Nilai", "Keterangan", "Standar", "Status"],
-            "rows": [[s["label"], rp(s["value"]), s["detail"], s["standard"], "di luar standar" if s["bad"] else "ok"] for s in e["sides"]],
-            "widths": [1.2, 1.3, 3, 1.8, 1.2]}})
+        head = (f"   Resto sakit — capaian {e.get('score', 0):g}% ({e.get('status', '')})"
+                + (f" · ACM {e['acm']}" if e.get("acm") else "") + (f" · SPV {e['spv']}" if e.get("spv") else ""))
+        sections.append({"heading": head, "table": {
+            "headers": ["Sisi", "Nilai", "Zona", "Poin x bobot", "Target zona hijau"],
+            "rows": [[s["label"], s["detail"].split(" · ")[0], s.get("zoneLabel", ""),
+                      f"{s.get('point', 0)} x {s.get('weight', 0):g}%", s["standard"]] for s in e["sides"]],
+            "widths": [1.2, 1.8, 1.2, 1.4, 2]}})
     diag = []
     if d.get("receipts"):
         diag += [("Penyebab utama", d.get("mainCause")),
@@ -120,6 +123,14 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
                ("Kelayakan", "layak" if prog["feasible"] else "; ".join(prog["flags"]))]})
     sections.append({"heading": "   Asumsi & sumber angka", "table": {
         "headers": ["Asumsi", "Sumber"], "rows": [[a["text"], a["source"]] for a in prog["assumptions"]], "widths": [4, 3]}})
+    need = [*((problem or {}).get("dataGaps") or []), *(prog.get("dataGaps") or [])]
+    need = [g for i, g in enumerate(need) if g not in need[:i]]
+    if need:
+        sections.append({"heading": "Agar lebih tepat, dibutuhkan data", "paras": [
+            "Program ini dihitung dengan data yang tersedia sekarang. Bila data berikut disediakan, perhitungan & diagnosis "
+            "menjadi lebih tepat:"], "table": {
+            "headers": ["Data", "Untuk", "Dari mana"], "rows": [[g["need"], g["why"], g["how"]] for g in need],
+            "widths": [2.6, 3, 2.4]}})
     sections.append({"heading": "Pemantauan", "paras": [
         f"Indikator: {prog['goal']['metric'] or '-'}. Dicek otomatis oleh Analis setiap ada data baru; bila proyeksi tidak "
         "mencapai tujuan pada tenggat, Analis mengusulkan pembaruan program kepada Bos."]})

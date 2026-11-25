@@ -198,9 +198,31 @@ export interface Problem {
   }
   firstSeen: number; lastSeen: number; relapses: number; resolvedAt?: number
   history: { at: number; severity: string; summary: string }[]
+  dataGaps?: { need: string; why: string; how: string }[]
 }
+/** Company resto-sehat standard (sheet STATUS): zones per side -> points -> weights -> capaian -> status */
+export type Zone = 'Red' | 'Orange' | 'Yellow' | 'Green' | 'White'
+export interface HealthSide { label: string; unit: 'Rp' | '%'; op: 'le' | 'ge' | 'gt'; bounds: number[]; weight: number }
+export interface HealthStandard { sides: Record<'omset' | 'cogs' | 'expense' | 'net', HealthSide>; points: number[]
+  sehatPct: number; kurangPct: number; minTargetPct: number; source: string }
+export interface HealthCount { total: number; sehat: number; kurang: number; tidak: number; avgScore: number | null }
+export interface HealthSummary extends HealthCount { byAcm: (HealthCount & { acm: string })[]; brands: string[]; periods: string[]
+  mismatch: { outlet: string; sheet: string; sheetScore: number | null; computed: string; score: number }[] }
+export interface HealthRow { outlet: string; key: string; region: string | null; acm: string | null; spv: string | null; brand: string
+  period: string; to: string; score: number; status: 'SEHAT' | 'KURANG SEHAT' | 'TIDAK SEHAT'; zones: Zone[]; values: (number | null)[]
+  sheetStatus: string | null; lastInput?: string | null; staleDays?: number | null }
 export interface AnalystState { rules: Record<string, number>; lastRun: { at: number; reason: string; found: number } | null; problems: Problem[]
-  sickStandard: Record<string, number>; sickStandardOfficial: boolean; sickLabels: Record<string, string> }
+  sickStandard: HealthStandard; sickStandardChanged: boolean; zones: { key: Zone; label: string; point: number }[]
+  health: HealthSummary | null; healthRows: HealthRow[] }
+/** Google Sheets (read-only) as a data source */
+export interface GoogleState {
+  auth: { configured: boolean; clientFromEnv: boolean; clientIdHint: string | null; connected: boolean; email: string | null; connectedAt: number | null }
+  config: { rekapId: string | null; intervalMin: number; enabled: boolean }
+  running: boolean; files: number; readOnly: boolean
+  last: { at: number; reason: string; read: number; skipped: number; failed: number; files?: number; seconds?: number; apiCalls?: number
+    rows: Record<string, number>; error?: string; rekap?: { title: string } } | null
+  filesFailed: { name: string; error: string }[]
+}
 /** M7d competitor watch */
 export interface CompetitorFindingRow { region: string; competitor: string; item: string; price: number | null; promo: string | null
   kind: string; ourProduct: string | null; url: string; date: string | null; foundAt?: number }
@@ -224,6 +246,7 @@ export interface ProgramItem {
     net: number; roiPct: number | null; breakEvenDays: number | null }
   feasible: boolean; flags: string[]; assumptions: { text: string; source: string }[]; competitors?: CompetitorFindingRow[]
   decision?: { decision: string; notes: string; by: string; at: number }
+  dataGaps?: { need: string; why: string; how: string }[]
 }
 export interface ProgramProposal { id: string; programId: string; problemId: string; reason: string; status: 'open' | 'diterima' | 'ditolak'
   action: 'tambah_alternatif' | 'perpanjang' | 'susun_ulang'; text: string; altId?: string; days?: number; createdAt: number }
@@ -332,8 +355,9 @@ export interface ApprovalCard {
   targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
 }
 export type OfficeEvent =
-  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState }
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState; google?: GoogleState }
   | { type: 'competitors.updated'; competitors: CompetitorState }
+  | { type: 'google.sync'; running: boolean; state?: GoogleState; progress?: number; total?: number }
   | { type: 'programs.updated'; programs: ProgramsState }
   | { type: 'problems.updated'; analyst: AnalystState }
   | { type: 'pdca.updated'; pdca: PdcaState }

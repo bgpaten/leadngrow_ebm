@@ -85,17 +85,20 @@ class Analyst:
     def rules(self) -> dict[str, float]:
         return {**DEFAULT_RULES, **(self.store.get_setting("analystRules") or {})}
 
-    def set_sick_standard(self, patch: dict[str, Any]) -> dict[str, float]:
-        """Company standard for 'resto sakit' (spec M7 §4.1) — once saved, the needs list marks it as set."""
-        from .analyst_ops import DEFAULT_SICK, sick_standard
-        cur, _ = sick_standard(self.store)
-        for k, v in patch.items():
-            if k in DEFAULT_SICK and v is not None:
-                if not -100 <= float(v) <= 1000:
-                    raise ValueError(f"{k} di luar rentang")
-                cur[k] = float(v)
-        self.store.set_setting("sickStandard", cur)
-        return cur
+    def set_sick_standard(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """Bos edit of the company resto-sehat standard (zones / weights / status limits, health.py).
+        {"reset": true} goes back to the company standard."""
+        from .health import standard, validate
+        if patch.get("reset"):
+            self.store.set_setting("sickStandard", None)
+            return standard(self.store)[0]
+        cur, _ = standard(self.store)
+        new = validate(patch, cur)
+        self.store.set_setting("sickStandard", {"sides": {k: {"bounds": v["bounds"], "weight": v["weight"]}
+                                                          for k, v in new["sides"].items()},
+                                                "sehatPct": new["sehatPct"], "kurangPct": new["kurangPct"],
+                                                "minTargetPct": new["minTargetPct"]})
+        return standard(self.store)[0]
 
     def set_rules(self, patch: dict[str, Any]) -> dict[str, float]:
         cur = self.rules()
@@ -118,10 +121,12 @@ class Analyst:
 
     def state(self) -> dict[str, Any]:
         probs = self.problems()
-        from .analyst_ops import SICK_LABEL, sick_standard
-        std, official = sick_standard(self.store)
+        from .health import ZONE_LABEL, ZONES, standard
+        std, changed = standard(self.store)
         return {"rules": self.rules(), "lastRun": self.store.get_setting("analystLastRun"),
-                "sickStandard": std, "sickStandardOfficial": official, "sickLabels": SICK_LABEL,
+                "sickStandard": std, "sickStandardChanged": changed,
+                "zones": [{"key": z, "label": ZONE_LABEL[z], "point": std["points"][i]} for i, z in enumerate(ZONES)],
+                "health": self.store.get_setting("healthSummary"), "healthRows": self.store.get_setting("healthRows") or [],
                 "problems": [p for p in probs if p["status"] == "aktif"] + [p for p in probs if p["status"] != "aktif"][:30]}
 
     # ------------------------------------------------------------------ run
@@ -191,6 +196,19 @@ class Analyst:
         return sqlite3.connect(Path(self.store.path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
 
     def detect(self) -> list[dict[str, Any]]:
+        """Problems found + per problem the data that would make it more precise (gaps.py)."""
+        from . import gaps
+        found = self._detect()
+        conn = self._conn()
+        try:
+            ctx = gaps.Context(conn)
+        finally:
+            conn.close()
+        for p in found:
+            p["dataGaps"] = gaps.problem(p, ctx)
+        return found
+
+    def _detect(self) -> list[dict[str, Any]]:
         R = self.rules()
         mapping = self.readiness.outlet_regions()
         out: list[dict[str, Any]] = self._moments(R) + self._ops(R)
@@ -200,7 +218,8 @@ class Analyst:
             return out
         conn = self._conn()
         try:
-            end_s = conn.execute("SELECT MAX(date) FROM sales_cover").fetchone()[0]
+            from .shelves import LAST_DATE
+            end_s = conn.execute(LAST_DATE).fetchone()[0]
             if not end_s:
                 return out
             end = date.fromisoformat(end_s)
@@ -209,7 +228,7 @@ class Analyst:
             b0 = r0 - timedelta(days=int(R["baseDays"]))
             win = {"recentFrom": r0.isoformat(), "to": end.isoformat(), "baseFrom": b0.isoformat(), "baseTo": b1.isoformat()}
             q = """SELECT outlet, CASE WHEN date >= ? THEN 'r' ELSE 'b' END, SUM(sales), COUNT(DISTINCT date)
-                   FROM sales_effective WHERE date BETWEEN ? AND ? GROUP BY 1, 2"""
+                   FROM omset_daily WHERE date BETWEEN ? AND ? GROUP BY 1, 2"""
             per = conn.execute(q, (win["recentFrom"], win["baseFrom"], win["to"])).fetchall()
             chan = conn.execute("""SELECT outlet, channel, CASE WHEN date >= ? THEN 'r' ELSE 'b' END, SUM(sales)
                                    FROM sales_effective WHERE date BETWEEN ? AND ? GROUP BY 1, 2, 3""",
@@ -350,11 +369,32 @@ class Analyst:
         with self.store._lock:
             master = {okey(n): r for n, r in self.store._conn.execute("SELECT name, region FROM master_outlet").fetchall()}
         mapping = {okey(k): v for k, v in self.readiness.outlet_regions().items()}
-        region_of = lambda name: mapping.get(okey(name)) or master.get(okey(name))  # noqa: E731
-        std, official = ops.sick_standard(self.store)
+        from .opsdata import short_name
+        short: dict[str, str] = {}                # PnL sheets use the short name ('AIR DINGIN' for 'PADANG - AIR DINGIN')
+        for k, v in list(master.items()) + list(mapping.items()):
+            if v:
+                short.setdefault(short_name(k), v)
+        region_of = lambda name: mapping.get(okey(name)) or master.get(okey(name)) or short.get(short_name(name))  # noqa: E731
+        with self.store._lock:
+            try:
+                orgs = {r[0]: {"spv": r[1], "acm": r[2], "brand": r[3]}
+                        for r in self.store._conn.execute("SELECT name, spv, acm, brand FROM outlet_org").fetchall()}
+            except sqlite3.OperationalError:          # no shelver in this process yet (table not created)
+                orgs = {}
+        org = lambda name: orgs.get(short_name(name), {})  # noqa: E731
+        std, changed = ops.sick_standard(self.store)
         conn = self._conn()
         try:
-            return (ops.resto_sakit(conn, std, official, region_of, lambda *a, **k: self._problem(*a, R=R, **k))
+            health = ops.health_rows(conn, std, org)
+            self.store.set_setting("healthSummary", ops.health_summary(health) if health else None)
+            self.store.set_setting("healthRows", [
+                {"outlet": h["outlet"], "key": h["key"], "region": region_of(h["name"]), "acm": h.get("acm"),
+                 "spv": h.get("spv"), "brand": h["brand"], "period": h["period"], "to": h["to"], "score": h["score"],
+                 "status": h["status"], "zones": [s["zone"] for s in h["sides"]],
+                 "values": [s["value"] for s in h["sides"]], "sheetStatus": h.get("sheetStatus"),
+                 "lastInput": h.get("lastInput"), "staleDays": h.get("staleDays")}
+                for h in sorted(health, key=lambda h: h["score"])])
+            return (ops.resto_sakit(health, std, changed, region_of, lambda *a, **k: self._problem(*a, R=R, **k))
                     + ops.proyeksi_target(conn, std, region_of, lambda *a, **k: self._problem(*a, **k), R)
                     + ops.stok_menumpuk(conn, region_of, lambda *a, **k: self._problem(*a, **k), R))
         finally:

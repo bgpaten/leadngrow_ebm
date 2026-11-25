@@ -13,11 +13,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 import statistics
 import time
 from datetime import date, timedelta
 from typing import Any, Awaitable, Callable
 
+from . import gaps
 from .db import Store
 
 log = logging.getLogger("bridge.programs")
@@ -134,7 +136,15 @@ class Programs:
             budget = q("SELECT item, price, sheet, row_no, region FROM promo_budget WHERE price > 0 ORDER BY rowid DESC")
             margins = [m for (m,) in q("SELECT margin_pct FROM price_region WHERE region=? AND margin_pct BETWEEN 1 AND 95",
                                        region)] if region else []
-            pnl = q("SELECT cogs, omset FROM pnl_outlet WHERE outlet=? ORDER BY period_start DESC LIMIT 1", outlet) if outlet else []
+            from .opsdata import short_name
+            names = (outlet, short_name(outlet)) if outlet else ()
+            pnl = q("SELECT cogs, omset FROM pnl_outlet WHERE outlet IN (?, ?) ORDER BY period_start DESC LIMIT 1",
+                    *names) if outlet else []
+            try:
+                om = q("SELECT margin_pct, month FROM outlet_margin WHERE outlet=? AND channel='offline' AND margin_pct "
+                       "BETWEEN 1 AND 95 ORDER BY month DESC LIMIT 1", short_name(outlet)) if outlet else []
+            except sqlite3.OperationalError:
+                om = []
             pk = q("SELECT items, promo_price FROM promo_package")
         unit: dict[str, tuple[float, str]] = {}
         for item, price, sheet, row, reg in budget:                 # region's own budget first, then any
@@ -142,8 +152,10 @@ class Programs:
                    else "xbanner" if "banner" in item.lower() else "kol" if any(x in item.lower() for x in ("kol", "vlog", "influ")) else None)
             if key and (key not in unit or (reg == region and not unit[key][1].endswith(f"[{region}]"))):
                 unit[key] = (price, f"arsip: {sheet} baris {row} [{reg}]")
-        # gross margin: PnL of the outlet > price list of the region > assumption
-        if pnl and pnl[0][0] is not None and pnl[0][1]:
+        # gross margin: sales margin of the outlet (company dashboard) > PnL of the outlet > region price list > assumption
+        if om:
+            gm, gm_src = om[0][0], f"arsip: margin penjualan offline {om[0][1]} (dashboard margin)"
+        elif pnl and pnl[0][0] is not None and pnl[0][1]:
             gm, gm_src = 100 - pnl[0][0] / pnl[0][1] * 100, "arsip: PnL outlet (1 − COGS/omset)"
         elif margins:
             gm, gm_src = statistics.median(margins), f"arsip: median margin {len(margins)} menu wilayah {region}"
@@ -217,9 +229,7 @@ class Programs:
 
         # baseline per day (omset) + the goal from the problem's own numbers
         if p["kind"] == "resto_sakit":
-            omset = next((s["value"] for s in e.get("sides", []) if s["side"] == "omset"), 0)
-            days_p = max(1, (date.fromisoformat(e["to"]) - date.fromisoformat(e["from"])).days + 1)
-            base = omset / days_p
+            base = next((s["value"] for s in e.get("sides", []) if s["side"] == "omset"), 0) or 0   # omset per hari
         elif p["kind"] == "target_bulanan":
             base = e.get("currentDaily") or 0
         elif p["kind"] == "produk_baru":
@@ -299,7 +309,7 @@ class Programs:
             actions = [f"Promo khusus jam {band} ({BAND_HOURS.get(band, band)}) — jam yang paling turun",
                        "Info di kasir & Instagram story harian"]
         elif kind == "efisiensi_operasional":
-            exp = next((s["value"] for s in e.get("sides", []) if s["side"] == "expense"), 0)
+            exp = next((s.get("amount") for s in e.get("sides", []) if s["side"] == "expense"), 0) or 0
             months = max(1, (date.fromisoformat(e.get("to", start.isoformat())) - date.fromisoformat(e.get("from", start.isoformat()))).days + 1) / 30
             days = 30
             saving = exp / months * P["efficiencySavingPct"] / 100
@@ -309,16 +319,23 @@ class Programs:
                        "Renegosiasi biaya terbesar pada PnL"]
         elif kind == "kontrol_bahan":
             side = next((s for s in e.get("sides", []) if s["side"] == "cogs"), None)
-            std = (e.get("standards") or {}).get("maxCogsPct")
-            omset = next((s["value"] for s in e.get("sides", []) if s["side"] == "omset"), 0)
+            goal_pct = side.get("goal", 70) if side else 70           # green zone starts below this COGS %
+            omset = next((s.get("amount") for s in e.get("sides", []) if s["side"] == "omset"), 0) or 0
             months = max(1, (date.fromisoformat(e["to"]) - date.fromisoformat(e["from"])).days + 1) / 30 if e.get("to") else 1
-            excess_pct = max(0.0, (side["pct"] - (std or 40)) if side else 0.0)
+            excess_pct = max(0.0, (side["value"] or 0) - goal_pct) if side else 0.0
             days = 30
             saving = omset / months * excess_pct / 100 * P["cogsCapturePct"] / 100
             add_cost("Pelatihan & audit waste", 1, None, P["cogsActionCostRp"], "cogsActionCostRp")
-            assumptions += [{"text": f"COGS {side['pct'] if side else '?'}% vs standar; {P['cogsCapturePct']:g}% kelebihannya bisa ditekan",
+            assumptions += [{"text": f"COGS {side['value'] if side else '?'}% vs zona hijau < {goal_pct:g}%; "
+                                     f"{P['cogsCapturePct']:g}% kelebihannya bisa ditekan",
                              "source": src("cogsCapturePct")}]
-            actions = ["Audit waste & stok opname mingguan", "Cek takaran resep vs standar (BOM)", "Bandingkan harga bahan dengan pemasok lain"]
+            var = e.get("variance") or []
+            if var:
+                assumptions.append({"text": f"Selisih bahan (over use) {rp(-(e.get('varianceTotal') or 0))}: "
+                                            + ", ".join(f"{x['item']} {rp(-x['value'])}" for x in var[:3]),
+                                    "source": "arsip: Lap Data Order & Data Stock resto"})
+            actions = ([f"Telusuri selisih {x['item']} ({x['qty']:g} {x.get('unit') or ''}, {rp(-x['value'])})" for x in var[:3]]
+                       + ["Audit waste & stok opname harian (INPUT DATA SO)", "Cek takaran resep vs BOM"]) if var else                 ["Audit waste & stok opname mingguan", "Cek takaran resep vs standar (BOM)", "Bandingkan harga bahan dengan pemasok lain"]
         elif kind in ("penghabis_stok", "transfer_stok"):
             items = (e.get("expiring") or []) + (e.get("items") or [])
             value = sum((x.get("value") or 0) for x in items)
@@ -330,10 +347,21 @@ class Programs:
                 add_cost("Poster menu penghabis stok", 3, "poster", 5000)
                 actions = [f"Menu/paket yang memakai {', '.join(x['item'] for x in items[:3])}", "Promo terbatas waktu sebelum kedaluwarsa"]
             else:
-                saving = sum((x.get("value") or 0) for x in (e.get("expiring") or [])) or value * 0.3
-                add_cost("Biaya kirim", 2, None, P["transferCostRp"], "transferCostRp")
-                assumptions += [{"text": "Stok yang terancam kedaluwarsa terselamatkan (atau 30% nilai kelebihan)", "source": "asumsi"}]
-                actions = ["Kirim kelebihan stok ke outlet dengan pemakaian tertinggi di wilayah", "Catat sebagai mutasi transfer"]
+                rec = e.get("recipients") or []
+                moved = sum((r.get("value") or 0) for r in rec)
+                saving = (sum((x.get("value") or 0) for x in (e.get("expiring") or []))
+                          or (moved * 0.3 if rec else value * 0.3))
+                trips = max(1, len({r["to"] for r in rec}))
+                add_cost("Biaya kirim antar-resto", trips, None, P["transferCostRp"], "transferCostRp")
+                if rec:
+                    assumptions += [{"text": f"{len(rec)} kiriman ke resto sekota yang stoknya < 7 hari (nilai {rp(moved)}); "
+                                             "30% nilainya = order yang tidak perlu dibeli + risiko rusak yang hilang",
+                                     "source": "arsip: stok SO & BOM resto"}]
+                    actions = [f"Kirim {r['qty']:g} {r.get('unit') or ''} {r['item']} ke {r['to']} (stok di sana {r['toDaysOfSupply']:g} hari)"
+                               for r in rec[:5]] + ["Catat sebagai transfer di INPUT ORDER kedua resto"]
+                else:
+                    assumptions += [{"text": "Belum ada resto sekota yang kekurangan bahan ini; 30% nilai kelebihan", "source": "asumsi"}]
+                    actions = ["Tawarkan kelebihan stok ke resto sekota lewat SPV/ACM", "Catat sebagai transfer di INPUT ORDER"]
         if kind in ("event_lokal", "aktivasi_online", "promo_jam_sepi"):
             pola = self._pola(kind, p.get("region"))      # M7f: realised result of past programs of this kind
             if pola:
@@ -369,6 +397,7 @@ class Programs:
                            "net": round(net), "roiPct": round(net / total_cost * 100) if total_cost else None,
                            "breakEvenDays": round(total_cost / per_day, 1) if per_day > 0 and total_cost else None},
             "feasible": not flags, "flags": flags, "assumptions": assumptions, "competitors": comp,
+            "dataGaps": gaps.program(assumptions, cost),
         }
 
     def _region_daily(self, region: str | None) -> float:
@@ -382,11 +411,11 @@ class Programs:
         conn = sqlite3.connect(Path(self.store.path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False)
         try:
             ph = ",".join("?" * len(names))
-            end = conn.execute(f"SELECT MAX(date) FROM sales_cover WHERE outlet IN ({ph})", names).fetchone()[0]
+            end = conn.execute(f"SELECT MAX(date) FROM omset_daily WHERE outlet IN ({ph})", names).fetchone()[0]
             if not end:
                 return 0.0
             start = (date.fromisoformat(end) - timedelta(days=13)).isoformat()
-            s, d = conn.execute(f"SELECT SUM(sales), COUNT(DISTINCT date) FROM sales_effective WHERE outlet IN ({ph}) AND date >= ?",
+            s, d = conn.execute(f"SELECT SUM(sales), COUNT(DISTINCT date) FROM omset_daily WHERE outlet IN ({ph}) AND date >= ?",
                                 [*names, start]).fetchone()
             return (s or 0) / d if d else 0.0
         finally:
@@ -418,8 +447,10 @@ class Programs:
                     "text": f"menutup kekurangan target {e.get('month')}: {rp(e.get('neededDaily') or 0)}/hari di {e.get('daysLeft')} hari tersisa"}
         if k == "resto_sakit":
             bad = [s for s in e.get("sides", []) if s["bad"]]
-            return {"metric": "4 sisi PnL", "baseline": None, "target": None,
-                    "text": "periode PnL berikutnya: " + "; ".join(f"{s['label']} {s['standard']}" for s in bad)}
+            sehat = (e.get("standards") or {}).get("sehatPct", 75)
+            return {"metric": "capaian poin", "baseline": e.get("score"), "target": sehat,
+                    "text": f"capaian ≥ {sehat:g}% (SEHAT) dari {e.get('score', 0):g}%; sisi yang dikejar: "
+                            + "; ".join(f"{s['label']} {s['standard']}" for s in bad)}
         if k == "stok_menumpuk":
             return {"metric": "hari persediaan", "baseline": None, "target": e.get("limitDays"),
                     "text": f"persediaan ≤ {e.get('limitDays')} hari dan tidak ada yang kedaluwarsa"}

@@ -4,6 +4,7 @@ import { officeClient } from '@/services/officeClient'
 import type { ProgramItem } from '../types'
 import { cn } from '@/lib/utils'
 import { FindingsTable } from './CompetitorPanel'
+import { DataGaps } from './ProblemsPanel'
 import { TrackingBar } from './ProgramTracking'
 
 /** M7c · Program alternatives for one problem: goal, actions, cost, projection, feasibility, sources. */
@@ -63,6 +64,7 @@ function ProgramCard({ p }: { p: ProgramItem }) {
         )}
         <ul className="plan-notes">{p.assumptions.map((a, i) => <li key={i}>{a.text} <span className={cn('src', srcCls(a.source))}>{a.source}</span></li>)}</ul>
       </details>
+      {p.dataGaps && p.dataGaps.length > 0 && <DataGaps gaps={p.dataGaps} title="Angka asumsi — lebih tepat dengan data" />}
       {p.status === 'usulan' && (
         <div className="decide-row">
           <input className="pixel-input" placeholder="Catatan (opsional)" value={notes} disabled={!isBos} onChange={e => setNotes(e.target.value)} />

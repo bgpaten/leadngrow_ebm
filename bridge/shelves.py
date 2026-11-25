@@ -76,14 +76,35 @@ CREATE VIEW IF NOT EXISTS sales_effective AS
     (SELECT c.source_id FROM sales_cover c WHERE c.date = d.date AND c.outlet = d.outlet ORDER BY c.seq DESC LIMIT 1);
 """
 
+# Daily omset per outlet: WIT product sales where they exist, the company sheets' daily omset (APC/TC dashboard,
+# per-resto file) for the other days — so the Analyst works with a year of history even without WIT uploads.
+OMSET_VIEWS = """
+CREATE VIEW IF NOT EXISTS omset_daily AS
+  SELECT outlet, date, SUM(sales) AS sales FROM sales_effective GROUP BY outlet, date
+  UNION ALL
+  SELECT o.location AS outlet, o.date, MAX(o.omset_wit) AS sales FROM outlet_daily o
+   WHERE o.omset_wit > 0 AND NOT EXISTS (SELECT 1 FROM sales_cover c WHERE c.outlet = o.location AND c.date = o.date)
+   GROUP BY o.location, o.date;
+"""
+LAST_DATE = ("SELECT MAX(m) FROM (SELECT MAX(date) m FROM sales_cover UNION ALL "
+             "SELECT MAX(date) FROM outlet_daily WHERE omset_wit > 0)")
+
 SHELVES: dict[str, str] = {
     "pnl_outlet": "Operasional · PnL simulasi per outlet",
     "target_monthly": "Operasional · Target bulanan",
     "stock_snapshot": "Operasional · Stok akhir resto & gudang",
     "stock_move": "Operasional · Mutasi stok",
+    "item_variance": "Operasional · Selisih bahan baku per resto",
+    "pnl_line": "Operasional · Rincian PnL per resto",
+    "outlet_daily": "Operasional · Transaksi harian per resto (TC/APC)",
+    "resto_file": "Operasional · File PnL simulasi per resto",
+    "outlet_channel_daily": "Penjualan · Omset harian per kanal per resto",
+    "product_month": "Penjualan · Produk per resto per bulan (qty, sales, HPP, margin)",
+    "outlet_margin": "Penjualan · Margin per resto (online / offline)",
     "social_insight": "Sosmed · Insight (ekspor Meta/TikTok)",
     "master_region": "Master · Wilayah",
     "master_outlet": "Master · Outlet",
+    "outlet_org": "Master · Resto → SPV → ACM",
     "master_product": "Master · Produk",
     "price_region": "Master · Harga & HPP per wilayah",
     "recipe": "Master · Resep / BOM",
@@ -95,7 +116,9 @@ SHELVES: dict[str, str] = {
     "sales_daily": "Penjualan · Ringkasan harian",
 }
 PER_SOURCE = ["price_region", "recipe", "promo_form", "promo_package", "promo_target", "promo_target_summary",
-              "promo_budget", "sales_stage", "sales_daily", "sales_cover", "sales_hourly", "pnl_outlet", "target_monthly", "stock_snapshot", "stock_move", "social_insight"]
+              "promo_budget", "sales_stage", "sales_daily", "sales_cover", "sales_hourly", "pnl_outlet", "target_monthly", "stock_snapshot", "stock_move", "social_insight",
+              "item_variance", "pnl_line", "outlet_daily", "resto_file", "outlet_channel_daily", "product_month",
+              "outlet_margin"]
 PB1 = 0.10
 STAGE_INSERT = ("INSERT INTO sales_stage(source_id, date, outlet, area, channel, product, category, qty, sales, discount, "
                 "subtotal, cogs, rcpt, hour) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -179,11 +202,27 @@ def find_col(cols: list[str], *cands: str) -> str | None:
 LEGACY_RE = re.compile(r"\bSBA\b|sultan\s*adam", re.I)
 
 
+def ops_header(info: dict[str, Any]) -> tuple[int, list[int], list[str], str] | None:
+    """Operational sheets whose header is not the first filled row (company sheets put a title or a group-header
+    row above it): -> (position among the sheet's first rows, column indexes, names, kind)."""
+    from .bigdata import _clean_header
+    from .opsdata import classify_cols
+    for i, row in enumerate(info.get("rawHead") or []):
+        hdr = _clean_header(row)
+        kind = classify_cols([h for _, h in hdr]) if len(hdr) >= 3 else None
+        if kind:
+            return i, [j for j, _ in hdr], [h for _, h in hdr], kind
+    return None
+
+
 def classify(info: dict[str, Any]) -> str:
     from .opsdata import classify_cols
     ops = classify_cols(list(info.get("columns") or []))
     if ops:
-        return ops                  # M7b: pnl / target / stock_snapshot / stock_move
+        return ops                  # M7b: pnl / target / stock_snapshot / stock_move / area_cover
+    found = ops_header(info)
+    if found:
+        return found[3]
     cols = {norm(c) for c in info.get("columns") or []}
     head = " | ".join(norm(c) for row in info.get("rawHead") or [] for c in row if c not in (None, ""))
     if {"produk", "qty", "sales"} <= cols and any(c.startswith("tanggal") or c == "date" for c in cols):
@@ -213,6 +252,9 @@ class Shelver:
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
             store._conn.executescript(OPS_SCHEMA)
+            from .opsdata import migrate
+            migrate(store._conn)
+            store._conn.executescript(OMSET_VIEWS)
             have = {r[1] for r in store._conn.execute("PRAGMA table_info(sales_daily)")}
             for col in ("promo_qty", "promo_subtotal"):        # M6e: archives shelved before PDCA existed
                 if col not in have:
@@ -282,7 +324,7 @@ class Shelver:
                     res["shelves"], w = self._promo_target(sid, key, region)
                 elif kind == "promo_budget":
                     res["shelves"], w = self._promo_budget(sid, key, region)
-                elif kind in ("pnl", "target", "stock_snapshot", "stock_move"):
+                elif kind in ("pnl", "target", "stock_snapshot", "stock_move", "area_cover"):
                     res["shelves"], w = self._ops(sid, key, kind)
                 elif kind == "social_insight":
                     res["shelves"], w = self._social(sid, key)
@@ -385,13 +427,76 @@ class Shelver:
 
     # -- M7b operational data (PnL, target, stock) ---------------------------------------
     def _ops(self, sid: str, sheet: str, kind: str) -> tuple[dict[str, int], list[str]]:
-        from .opsdata import parse
+        from .opsdata import classify_cols, org_rows, parse
         info = next(sh for sh in self.store.get_source(sid)["sheets"] if sh.get("key", sh.get("name")) == sheet)
-        table, rows, w = parse(kind, self.bd.iter_data_rows(sid, sheet), info["columns"], sid, sheet,
-                               int(info["headerRow"]))
+        if classify_cols(list(info["columns"])) == kind:
+            data, cols, hdr_row = self.bd.iter_data_rows(sid, sheet), info["columns"], int(info["headerRow"])
+        else:                                   # header found further down (under a title / group-header row)
+            pos, idx, cols, _ = ops_header(info)
+            raw = self.bd.raw_rows(sid, sheet, limit=1_000_000)
+            hdr_row = raw[pos][0]
+            data = ({n: (vals[i] if i < len(vals) else None) for i, n in zip(idx, cols)} for r, vals in raw if r > hdr_row)
+        table, rows, w = parse(kind, data, cols, sid, sheet, hdr_row)
+        res = {table: len(rows)}
+        if table == "outlet_org":
+            self._upsert_org(rows, sid)
+            return res, w
         if rows:
             self._exec_many(f"INSERT INTO {table} VALUES({','.join('?' * len(rows[0]))})", rows)
-        return {table: len(rows)}, w
+        org = org_rows(table, rows)
+        if org:
+            self._upsert_org(org, sid)
+            res["outlet_org"] = len(org)
+        return res, w
+
+    def shelve_table(self, sid: str, name: str, rows: list[list[Any]]) -> dict[str, Any]:
+        """A sheet read from Google Sheets (2-D values): find its header among the first rows, then file it like an
+        uploaded operational sheet. Rows of `sid` are not purged here (the caller purges once per pass)."""
+        from .bigdata import _clean_header
+        from .opsdata import classify_cols, org_rows, parse
+        for i, row in enumerate(rows[:12]):
+            hdr = _clean_header(row)
+            kind = classify_cols([h for _, h in hdr]) if len(hdr) >= 3 else None
+            if kind:
+                break
+        else:
+            return {"type": "unknown", "shelves": {}, "warnings": [f"Sheet '{name}' belum dikenali (tidak ditebak)."]}
+        idx, cols = [j for j, _ in hdr], [h for _, h in hdr]
+        data = ({n: (vals[j] if j < len(vals) else None) for j, n in zip(idx, cols)} for vals in rows[i + 1:])
+        table, out, w = parse(kind, data, cols, sid, name, i + 1)
+        res = {table: len(out)}
+        if table == "outlet_org":
+            self._upsert_org(out, sid)
+        elif out:
+            self._exec_many(f"INSERT INTO {table} VALUES({','.join('?' * len(out[0]))})", out)
+            org = org_rows(table, out)
+            if org:
+                self._upsert_org(org, sid)
+                res["outlet_org"] = len(org)
+        return {"type": kind, "shelves": res, "warnings": w}
+
+    def replace_rows(self, sid: str, tables: dict[str, list[tuple]]) -> dict[str, int]:
+        """Replace everything `sid` filed before with these rows (one Google file = one pull), in one transaction."""
+        with self.store._lock, self.store._conn:
+            for t in PER_SOURCE:
+                self.store._conn.execute(f"DELETE FROM {t} WHERE source_id=?", (sid,))
+            for t, rows in tables.items():
+                if rows:
+                    self.store._conn.executemany(f"INSERT INTO {t} VALUES({','.join('?' * len(rows[0]))})", rows)
+        return {t: len(r) for t, r in tables.items() if r}
+
+    def purge_prefix(self, prefix: str) -> None:
+        with self.store._lock, self.store._conn:
+            for t in PER_SOURCE:
+                self.store._conn.execute(f"DELETE FROM {t} WHERE source_id LIKE ?", (prefix + "%",))
+
+    def _upsert_org(self, rows: list[tuple], sid: str) -> None:
+        now = time.time()
+        self._exec_many(
+            "INSERT INTO outlet_org(name, spv, acm, brand, source_id, updated_at) VALUES(?,?,?,?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET spv=COALESCE(excluded.spv, spv), acm=COALESCE(excluded.acm, acm), "
+            "brand=COALESCE(excluded.brand, brand), source_id=excluded.source_id, updated_at=excluded.updated_at",
+            [(n, s, a, b, sid, now) for n, s, a, b in rows])
 
     def shelve_records(self, sid: str, name: str, records: list[dict[str, Any]]) -> dict[str, Any] | None:
         """API source (JSON records): file PnL / target / stock rows onto the same shelves. Replaces what this
@@ -403,8 +508,13 @@ class Shelver:
             return None
         self.purge(sid)
         table, rows, w = parse(kind, records, cols, sid, name, 0)
-        if rows:
+        from .opsdata import org_rows
+        if table == "outlet_org":
+            self._upsert_org(rows, sid)
+        elif rows:
             self._exec_many(f"INSERT INTO {table} VALUES({','.join('?' * len(rows[0]))})", rows)
+            if org_rows(table, rows):
+                self._upsert_org(org_rows(table, rows), sid)
         return {"type": kind, "shelves": {table: len(rows)}, "warnings": w}
 
     # -- Social insight export (Meta / TikTok) ------------------------------------------
