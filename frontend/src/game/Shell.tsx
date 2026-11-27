@@ -2,6 +2,7 @@ import { useOffice, AGENT_SEEDS } from './store'
 import { ROOMS } from './map'
 import { officeClient, OFFICE_MODE } from '../services/officeClient'
 import { cn } from '@/lib/utils'
+import { GoogleSyncProgress } from './dialogs/DataCenter'
 
 const STATE_COLOR: Record<string, string> = {
   idle: '#64748b', walking: '#2dd4bf', working: '#22c55e', thinking: '#a78bfa', waiting: '#f59e0b',
@@ -142,8 +143,16 @@ export function SceneHud() {
   const toggleSplit = useOffice(s => s.toggleSplit)
   const followBoss = useOffice(s => s.followBoss)
   const bloom = useOffice(s => s.bloom)
+  const gRunning = useOffice(s => !!s.google?.running)
+  const gProg = useOffice(s => s.googleProgress)
+  const setDialog = useOffice(s => s.setDialog)
   return (
     <div className="scene-hud">
+      {gRunning && (
+        <button className="hud-sync" title="Buka panel Google Sheets" onClick={() => setDialog({ kind: 'data-api', tab: 'api' })}>
+          <span>⟳ Menarik Google Sheets</span><GoogleSyncProgress p={gProg} compact />
+        </button>
+      )}
       <div className="hud-chip">Klik lantai/WASD jalan · 1–8 teleport · P pipeline · drop berkas ke lantai = upload</div>
       <div className="hud-controls">
         <button onClick={togglePlay} title={playing ? 'Jeda' : 'Lanjut'}>{playing ? '⏸' : '▶'}</button>

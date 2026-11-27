@@ -148,10 +148,14 @@ export interface SourceRecord {
   warnings?: string[]
   shelvedAt?: number
 }
-export type SheetKind = 'sales' | 'cogs' | 'promo_form' | 'promo_target' | 'promo_budget' | 'unknown' | 'error'
+export type SheetKind = 'sales' | 'cogs' | 'promo_form' | 'promo_target' | 'promo_budget' | 'unknown' | 'error' | 'skip'
+  | 'menu_price' | 'hpp_list' | 'pnl' | 'target' | 'stock_snapshot' | 'stock_move' | 'area_cover' | 'social_insight'
+export interface AiDecision { type: string; reason?: string; aliases?: Record<string, string>; regions?: string[]; headerRow?: number
+  rejected?: boolean; proposed?: string; by?: 'agent' | 'aturan' }
 export interface SheetClassification {
   sheet: string; type: SheetKind; region: string | null; shelves: Record<string, number>; warnings: string[]
   coverage?: { dateFrom: string; dateTo: string; days: number; outlets: number; products: number }
+  ai?: AiDecision
 }
 /** One labelled archive shelf ("rak") */
 export interface ShelfInfo { name: string; label: string; rows: number; dateFrom?: string; dateTo?: string; outlets?: number; days?: number }
@@ -215,12 +219,18 @@ export interface AnalystState { rules: Record<string, number>; lastRun: { at: nu
   sickStandard: HealthStandard; sickStandardChanged: boolean; zones: { key: Zone; label: string; point: number }[]
   health: HealthSummary | null; healthRows: HealthRow[] }
 /** Google Sheets (read-only) as a data source */
+export interface GoogleProgress { phase: 'rekap' | 'files' | 'dash' | 'analysis'; label: string; done: number; total: number
+  item: string | null; startedAt: number; perMinute: number }
+export interface GoogleAnalysis { problems: number; programs: number; byKind: { kind: string; label: string; count: number }[]
+  health: { total: number; sehat: number; kurang: number; tidak: number } | null }
 export interface GoogleState {
   auth: { configured: boolean; clientFromEnv: boolean; clientIdHint: string | null; connected: boolean; email: string | null; connectedAt: number | null }
   config: { rekapId: string | null; intervalMin: number; enabled: boolean }
-  running: boolean; files: number; readOnly: boolean
+  running: boolean; files: number; readOnly: boolean; progress?: GoogleProgress | null
   last: { at: number; reason: string; read: number; skipped: number; failed: number; files?: number; seconds?: number; apiCalls?: number
-    rows: Record<string, number>; error?: string; rekap?: { title: string } } | null
+    rows: Record<string, number>; error?: string; rekap?: { title: string }
+    dashboards?: { title: string; kind?: string; read?: number; rows?: number; tabs?: number; skipped?: string; error?: string }[]
+    archive?: { files: number; rows: Record<string, number> }; analysis?: GoogleAnalysis } | null
   filesFailed: { name: string; error: string }[]
 }
 /** M7d competitor watch */
@@ -247,6 +257,28 @@ export interface ProgramItem {
   feasible: boolean; flags: string[]; assumptions: { text: string; source: string }[]; competitors?: CompetitorFindingRow[]
   decision?: { decision: string; notes: string; by: string; at: number }
   dataGaps?: { need: string; why: string; how: string }[]
+  execution?: ProgramExecution
+  materials?: ProgramMaterials
+}
+export interface MaterialAsset { id: string; channel: 'instagram' | 'facebook' | 'tiktok' | 'whatsapp' | null; group: 'sosmed' | 'cetak'
+  label: string; width: number; height: number; url: string }
+export interface MaterialPost { status: 'draf' | 'terposting' | 'manual' | 'error'; caption: string; detail?: string | null; at?: number; postId?: string }
+export interface ProgramMaterials {
+  status: 'siap' | 'tidak_perlu'; at: number; note?: string
+  copy?: { headline: string; tagline: string; offer?: string | null; cta: string; source: string }
+  style?: string; picture?: string; assets?: MaterialAsset[]; posts?: Record<string, MaterialPost>
+}
+export interface ExecTask { id: string; text: string; pic: string; due: string; step: 'persiapan' | 'pelaksanaan' | 'evaluasi'
+  done: boolean; doneAt?: number | null; doneBy?: string | null }
+export interface ProgramExecution {
+  status: 'menyiapkan' | 'siap'; startedAt: number; readyAt?: number
+  steps: { agent: string; label: string; text: string; at: number; skipped?: boolean }[]
+  tasks?: ExecTask[]; pic?: { outlet?: string | null; spv?: string | null; acm?: string | null }
+  budget?: { total: number; items: { item: string; qty: number; unitPrice: number; total: number; source: string }[]; requestBy: string
+    benefit: number | null; net: number | null; breakEvenDays: number | null; note: string }
+  brief?: { headline: string; message: string; where: string | null; period: string; formats: string[]; deadline: string; note: string } | null
+  message?: string
+  monitor?: { metric: string | null; target: number | null; baseline: number | null; firstCheck: string; text: string }
 }
 export interface ProgramProposal { id: string; programId: string; problemId: string; reason: string; status: 'open' | 'diterima' | 'ditolak'
   action: 'tambah_alternatif' | 'perpanjang' | 'susun_ulang'; text: string; altId?: string; days?: number; createdAt: number }
@@ -357,8 +389,12 @@ export interface ApprovalCard {
 export type OfficeEvent =
   | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState; google?: GoogleState }
   | { type: 'competitors.updated'; competitors: CompetitorState }
-  | { type: 'google.sync'; running: boolean; state?: GoogleState; progress?: number; total?: number }
+  | { type: 'google.sync'; running: boolean; state?: GoogleState; progress?: GoogleProgress }
   | { type: 'programs.updated'; programs: ProgramsState }
+  | { type: 'program.execution'; programId: string; execution: ProgramExecution }
+  | { type: 'program.materials'; programId: string; materials: ProgramMaterials }
+  | { type: 'agent.handoff'; from: string; to: string; programId: string }
+  | { type: 'archive.fetch'; agentId: string; what: string }
   | { type: 'problems.updated'; analyst: AnalystState }
   | { type: 'pdca.updated'; pdca: PdcaState }
   | { type: 'design.updated'; style: DesignStyle }
@@ -387,7 +423,7 @@ export interface Fx { id: string; kind: 'approve' | 'reject' | 'revise' | 'done'
 
 export interface SessionUser { name: string; role: 'bos' | 'staf' }
 export interface Session { checked: boolean; authEnabled: boolean; user: SessionUser | null }
-export interface BridgeHealth { hermes: { reachable: boolean; enabled: boolean }; recentErrors?: { type: string; text: string }[]; publish?: { mode: string } }
+export interface BridgeHealth { hermes: { reachable: boolean; enabled: boolean }; recentErrors?: { type: string; text: string }[]; publish?: { mode: string; posting?: Record<string, { ready: boolean; why: string }> } }
 
 export type LinkStatus = 'mock' | 'connecting' | 'online' | 'offline'
 
@@ -407,6 +443,7 @@ export interface DialogState {
   agentId?: string
   campaignId?: string
   tab?: 'api' | 'file' | 'log' | 'rak' | 'ready'
+  view?: 'problems' | 'plan' | 'queue' | 'pdca'
 }
 
 /** Payload untuk membuat kampanye baru dari hasil input data / tool. */

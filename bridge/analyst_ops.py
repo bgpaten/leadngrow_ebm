@@ -57,8 +57,15 @@ def health_rows(conn: sqlite3.Connection, std: dict[str, Any], org: Callable[[st
     for r in rows:                                    # one row per period start (latest upload wins); other brands
         k = okey(r[0]) if r[11] in (None, "D'Besto") else okey(f"{r[11]} · {r[0]}")   # (Ngeumi, D'Sruput) apart
         by.setdefault(k, {})[r[2]] = r
+    latest: dict[str, str] = {}                      # newest period per brand: a resto missing from it has closed or
+    for r in rows:                                    # been renamed — not counted as sick on months-old figures
+        b = r[11] or "D'Besto"
+        latest[b] = max(latest.get(b, ""), r[2] or "")
     out = []
     for key, periods in by.items():
+        last = max(periods.values(), key=lambda p: p[2] or "")
+        if (last[2] or "") < latest.get(last[11] or "D'Besto", ""):
+            continue
         hist = []
         for p in sorted(periods.values(), key=lambda p: p[2]):
             (outlet, period, ps, pe, omset, cogs, expense, net, lines, spv, acm, brand, days, oday, cp, ep, npct, bom,

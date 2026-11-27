@@ -151,3 +151,31 @@ class AnalystApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoalesceTest(unittest.TestCase):
+    def test_many_data_triggers_one_rescan(self):
+        import asyncio
+        import time as _t
+        from bridge.tests.test_research import ResearchBase
+        base = ResearchBase()
+        base.setUp()
+        try:
+            async def emit(ev):
+                return None
+            an = Analyst(base.store, emit, base.rd)
+            calls = []
+
+            def slow():
+                calls.append(1)
+                _t.sleep(0.2)
+                return []
+            an.detect = slow
+
+            async def go():
+                return await asyncio.gather(*(an.run(f"data {i}") for i in range(6)))
+            res = asyncio.run(go())
+            self.assertEqual(len(calls), 2)                       # the first scan + one covering the 5 queued uploads
+            self.assertEqual(sum(1 for r in res if r.get("coalesced")), 4)
+        finally:
+            base.tearDown()

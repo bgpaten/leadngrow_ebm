@@ -55,6 +55,9 @@ export async function walkTo(agentId: string, target: Point): Promise<void> {
   }
 }
 
+/** Is the agent walking or has walks waiting? */
+export const isBusy = (agentId: string) => running.has(agentId) || (queues.get(agentId)?.length ?? 0) > 0
+
 export const setCarrying = (agentId: string, carrying: boolean) =>
   useOffice.getState().patchAgent(agentId, { carrying })
 

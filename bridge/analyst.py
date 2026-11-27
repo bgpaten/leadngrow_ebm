@@ -75,6 +75,8 @@ class Analyst:
         self.pipeline = pipeline
         self.today: Callable[[], date] = lambda: (research.today() if research else date.today())
         self._lock = asyncio.Lock()
+        self._asked = 0     # scans requested
+        self._covered = 0   # newest request a finished scan already covered (several uploads -> one rescan, not six)
         self._task: asyncio.Task | None = None
         self.programs: Any = None     # M7c: regenerates program suggestions after every scan
         self.competitors: Any = None  # M7d: competitor threats + research when a region gets a serious new problem
@@ -147,7 +149,12 @@ class Analyst:
             await asyncio.gather(self._task, return_exceptions=True)
 
     async def run(self, reason: str = "") -> dict[str, Any]:
+        self._asked += 1
+        mine = self._asked
         async with self._lock:
+            if self._covered >= mine:        # a scan that started after this request already saw the same data
+                return {"coalesced": True}
+            upto = self._asked
             if self.pipeline:
                 await self.pipeline._agent("data", "thinking", None, "analyst_scan")
             try:
@@ -156,6 +163,7 @@ class Analyst:
             finally:
                 if self.pipeline:
                     await self.pipeline._agent("data", "idle", None, None)
+            self._covered = upto
         self.store.set_setting("analystLastRun", {"at": time.time(), "reason": reason, "found": len(found),
                                                   "dataTo": (found[0]["evidence"].get("to") if found else None)})
         await self.emit({"type": "problems.updated", "analyst": self.state()})

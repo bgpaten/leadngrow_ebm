@@ -64,6 +64,7 @@ class Pdf:
     def __init__(self, title: str = "Laporan", footer: str = ""):
         self.title, self.footer = title, footer
         self.pages: list[list[bytes]] = []
+        self.images: list[tuple[bytes, int, int]] = []     # JPEG bytes, pixel width, pixel height
         self.y = 0.0
         self._new_page()
 
@@ -91,6 +92,20 @@ class Pdf:
 
     def line(self, x1: float, y1: float, x2: float, y2: float) -> None:
         self._ops().append(b"0.5 w 0.6 G %.2f %.2f m %.2f %.2f l S 0 G" % (x1, y1, x2, y2))
+
+    def image(self, jpeg: bytes, px_w: int, px_h: int, max_w: float, max_h: float, caption: str = "") -> None:
+        """A JPEG (DCTDecode, no re-encoding) scaled to fit max_w × max_h, on its own line."""
+        s = min(max_w / px_w, max_h / px_h)
+        w, h = px_w * s, px_h * s
+        self.need(h + 18)
+        self.y -= h
+        self.images.append((jpeg, px_w, px_h))
+        self._ops().append(b"q %.2f 0 0 %.2f %.2f %.2f cm /Im%d Do Q" % (w, h, M, self.y, len(self.images)))
+        self._ops().append(b"0.5 w 0.6 G %.2f %.2f %.2f %.2f re S 0 G" % (M, self.y, w, h))
+        if caption:
+            self.y -= 11
+            self.text(M, self.y, caption, 8, gray=0.35)
+        self.y -= 8
 
     # --------------------------------------------------------------- blocks
     def heading(self, s: str, size: float = 12) -> None:
@@ -177,6 +192,9 @@ class Pdf:
 
         f1 = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
         f2 = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+        ims = [add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 "
+                   b"/Filter /DCTDecode /Length %d >>\nstream\n" % (w, h, len(j)) + j + b"\nendstream") for j, w, h in self.images]
+        xobj = b" /XObject << %s >>" % b" ".join(b"/Im%d %d 0 R" % (i + 1, o) for i, o in enumerate(ims)) if ims else b""
         kids = []
         n = len(self.pages)
         content_ids = []
@@ -191,7 +209,7 @@ class Pdf:
         pages_id = len(objs) + n + 1
         for cid in content_ids:
             kids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
-                            b"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R >> >> >>" % (pages_id, PAGE_W, PAGE_H, cid, f1, f2)))
+                            b"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R >>%s >> >>" % (pages_id, PAGE_W, PAGE_H, cid, f1, f2, xobj)))
         assert len(objs) + 1 == pages_id
         add(b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % k for k in kids), n))
         info = add(b"<< /Title (%s) /Producer (leadngrow-bridge) >>" % _esc(self.title))

@@ -201,6 +201,26 @@ class GoogleSyncTest(ResearchBase):
         with self.store._lock:
             upd = self.store._conn.execute("SELECT upd_omset, upd_so, upd_order FROM pnl_outlet WHERE outlet='AIR DINGIN' AND period='2026-11'").fetchone()
         self.assertEqual(upd, ("2026-11-24", "2026-11-24", "2026-11-23"))
+        # live progress: every phase is announced, the files phase counts up, and the pass reports archive totals
+        prog = [e["progress"] for e in self.events if e.get("type") == "google.sync" and e.get("progress")]
+        self.assertEqual([p["phase"] for p in prog][0], "rekap")
+        self.assertTrue({"files", "dash"} <= {p["phase"] for p in prog})
+        files = [p for p in prog if p["phase"] == "files" and p["item"]]
+        self.assertEqual(([p["done"] for p in files], files[0]["total"]), ([0, 1], 2))
+        self.assertEqual(res["archive"]["files"], 2)
+        self.assertGreater(res["archive"]["rows"]["stock_snapshot"], 0)
+        self.assertFalse(self.gs.running)
+        self.assertIsNone(self.gs.state()["progress"])
+        # a resto missing from the newest month (closed / renamed) is not judged on its months-old figures
+        from bridge.analyst_ops import health_rows
+        from bridge.health import standard
+        std = standard(self.store)[0]
+        with self.store._lock:
+            self.store._conn.execute("INSERT INTO pnl_outlet (source_id, outlet, period, period_start, period_end, omset) "
+                                     "VALUES ('X', 'TUTUP LAMA', '2026-04', '2026-04-01', '2026-04-30', 1000000)")
+            hr = health_rows(self.store._conn, std, lambda n: {})
+        self.assertNotIn("TUTUP LAMA", [h["name"] for h in hr])
+        self.assertTrue(hr)
         # unchanged update dates in the rekap -> the resto files are not read again
         self.reader.read_files.clear()
         res2 = asyncio.run(self.gs.run("lagi"))

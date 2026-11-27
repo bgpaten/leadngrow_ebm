@@ -58,6 +58,11 @@ class Tracker:
 
     def _put(self, prog: dict[str, Any]) -> None:
         with self.store._lock, self.store._conn:
+            r = self.store._conn.execute("SELECT json_extract(body, '$.execution'), json_extract(body, '$.materials') "
+                                         "FROM program WHERE id=?", (prog["id"],)).fetchone()
+            for i, k in enumerate(("execution", "materials")):   # the Executor's / Materials' parts — never overwrite
+                if r and r[i]:
+                    prog[k] = json.loads(r[i])
             self.store._conn.execute("UPDATE program SET status=?, body=? WHERE id=?",
                                      (prog["status"], json.dumps(prog, ensure_ascii=False), prog["id"]))
 
@@ -296,6 +301,8 @@ class Tracker:
                            end=(start + timedelta(days=alt["durationDays"] - 1)).isoformat(),
                            decision={"decision": "choose", "notes": f"dari usulan {pid}", "by": by, "at": time.time()})
                 self._put(alt)
+                if getattr(self.programs, "executor", None):
+                    self.programs.executor.start(alt["id"])        # same preparation as a direct pick
             elif p["action"] == "perpanjang":
                 prog = self.programs.get(p["programId"])
                 if prog and prog["status"] in ACTIVE:

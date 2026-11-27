@@ -507,3 +507,65 @@ Aturan umum:
 8. **Bandung**: wilayah sendiri atau bagian Jabodetabek? (§3.1c no. 4)
 9. **Kenaikan harga**: tanggal berlaku per wilayah, dan apakah HPP varian Hot sama dengan menu dasarnya?
 10. **ACM** itu jabatan apa, dan apakah nanti ikut menerima laporan/program per area?
+
+### Persiapan eksekusi & penataan panel Analis (26 Nov 2026)
+- `bridge/execution.py` — begitu Bos memilih program (atau menerima usulan "tambah alternatif"), agent kantor
+  menyiapkannya bergiliran dan map program berpindah meja di kantor 3D (`agent.handoff`):
+  Strategi (rencana kerja: tiap aksi → tugas + PIC SPV/ACM dari rekap + tanggal) → Kalender (persiapan H-3 s.d. evaluasi)
+  → Kalkulus (anggaran & batas pengajuan dana) → Desainer (brief poster/spanduk/konten — dilewati bila tidak perlu)
+  → Poster (pesan instruksi siap disalin ke WhatsApp; sistem tidak mengirim sendiri) → Pemantau (ukuran & cek pertama).
+  Hasil di `program.execution`; Bos mencentang tugas yang sudah dikerjakan (`PUT /bridge/programs/{id}/tasks/{tid}`).
+  Program terpilih lama tanpa persiapan: tombol "Siapkan eksekusi" (`POST /bridge/programs/{id}/prepare`).
+  Event kecil `program.execution` dikirim alih-alih state program penuh (megabyte). Pengawalan (tracking) tidak pernah
+  menimpa daftar tugas.
+- Panel Analis dibagi: baris KPI (resto, masalah, usulan menunggu, program berjalan) + sub-tab **Ringkasan** (alur kerja
+  6 langkah, ubin jenis masalah, kesehatan resto per ACM), **Masalah & usulan** (daftar ringkas kiri + detail kanan, saring
+  jenis/tingkat/wilayah/ACM/cari), **Program berjalan** (fase tiap program, persiapan, tugas, pesan, anggaran, brief,
+  usulan pembaruan, pola), **Pengaturan** (standar resto sehat, asumsi program, aturan deteksi).
+
+### Materi program → Studio Desain & Studio Siaran (26 Nov 2026)
+- `bridge/materials.py` — dibuat Desainer saat persiapan eksekusi (atau "Buat materi desain"/"Buat ulang"):
+  **sosmed** Instagram (feed 1:1, story 9:16), Facebook (post 1.91:1), TikTok (cover 9:16), WhatsApp (status 9:16,
+  broadcast 1:1) + caption per kanal; **cetak** poster A4 & spanduk 1×3 m bila aksi program menyebutnya. PNG via Pillow.
+  Teks untuk pelanggan (bukan tujuan internal): template per jenis program, opsional ditulis ulang Hermes (angka yang
+  tidak ada di fakta ditolak). Foto: `IMAGE_API_URL`/`IMAGE_MODEL` (OpenAI-compatible) → Hermes `image_generate` →
+  tanpa foto (layout warna brand, berlabel). Warna dari gaya Studio Desain; tanpa referensi → merah/kuning default.
+  Program internal (kontrol bahan, efisiensi, transfer stok) tidak dibuatkan materi.
+- **Studio Siaran**: per program, 4 kartu kanal (gambar, caption bisa diedit & disalin, unduh, 🚀 Posting, tandai
+  "sudah diposting manual"). Tombol Posting aktif hanya bila API kanalnya tersambung (`Publisher.can_post`; Facebook Page
+  foto `POST /{page}/photos` saat `PUBLISH_MODE=live` + token) — kanal lain menyusul bersama auto-post & analitik.
+- **Studio Desain**: galeri materi program (bahan cetak di depan, unduh untuk cetak, laporan PDF).
+- **Laporan program (PDF)**: bagian *Rencana kerja* (tugas, PIC, tenggat, status) dan *Materi untuk dipasang di resto*
+  dengan gambar (JPEG tertanam; `pdfw.Pdf.image`).
+- API: `GET /bridge/materials/{prog}/{nama}.png[?dl=1]`, `POST /bridge/programs/{id}/materials {newPicture}`,
+  `POST /bridge/programs/{id}/posts/{kanal} {action: post|manual|reset, caption}`. Event `program.materials`.
+
+### Harga menu, contoh promo, dan pengambilan data dari arsip (26 Nov 2026)
+- **Daftar harga menu** (`shelves.menu_cols/menu_rows`, jenis sheet `menu_price`): kolom produk/menu + harga, panjang
+  (kolom Wilayah) atau lebar (satu kolom per wilayah yang dikenal); wilayah juga dari nama sheet/berkas
+  ("Harga Menu Sumbar.xlsx"). Masuk rak `price_region` (harga jual, harga online; HPP kosong). Sheet perusahaan lama
+  (SBA / Sultan Adam) tidak masuk. Rupiah "19.000" dibaca 19000.
+- **Gambar harga menu**: hasil OCR Hermes yang berbentuk daftar harga langsung dirak ke `price_region` (wilayah dari nama
+  berkas atau ringkasan OCR).
+- Finance & Riset menggabungkan **HPP dan harga jual dari berkas berbeda** per produk (harga terbaru menang).
+- **Contoh gambar promo** yang diunggah di Pusat Data bisa dijadikan referensi Desainer ("🎨 Contoh desain" / "Logo").
+- **Ambil data dari arsip** (event `archive.fetch`): sebelum Strategi, Kalkulus, Desainer, dan Pemantau bekerja,
+  avatar Data mengantar map dari Ruang Arsip ke meja agent itu; bila Data sedang sibuk, agent berjalan sendiri ke arsip.
+- **Excel lama (.xls)** dibaca `bridge/xlsread.py` (BIFF8 di OLE2, tanpa dependensi; diuji setara xlrd pada ekspor POS).
+- **Master produk POS** ("PRODUK - MULTI JUAL (WILAYAH)"): Harga Jual Normal → `price_region.price_inc`; Harga Jual
+  GoFood → `online_price`; semua kolom harga kanal → rak baru `price_channel`: GoFood, GrabFood, **Harga Jual 4 =
+  ShopeeFood**, **Harga Jual 5 = online lain** (dikonfirmasi perusahaan); kolom bernomor lain disimpan dengan namanya. Harga Beli tidak dipakai sebagai HPP. Harga 0 =
+  tidak dijual di kanal itu. Varian level (Lv1–3) satu harga per produk. Kategori → `master_product`.
+- **TA = take away**: produk "X TA" adalah versi bawa pulang dari X; bila "X TA" tidak punya HPP sendiri, Finance memakai
+  HPP X. Harga online berlaku untuk varian TA.
+- Baris harga berwilayah "#N/A (… XLOOKUP …)" dari dashboard Google dibuang (saat bridge menyala & saat tarik ulang).
+- **Pustakawan (model ikut merapikan arsip)** — `bridge/librarian.py`. Sheet yang tidak dikenali aturan ditanyakan ke
+  Hermes: jenis rak, baris judul kolom, arti tiap kolom (dipetakan ke kolom baku rak), wilayah, atau "lewati" (lembar
+  bantu). Kode memeriksa keputusan itu: jenis harus ada, kolom harus ada di sheet, dan setelah kolom dinamai ulang
+  aturan harus mengenali sheet sebagai jenis yang sama — kalau tidak, ditolak dan alasannya ditampilkan. Wilayah hanya
+  diterima bila dikenal arsip atau tertulis di nama berkas. Lembar kosong / satu kolom tanpa judul dilewati tanpa
+  memanggil model. Di kartu berkas: 🤖 "dikenali agent sebagai …" + pemetaan kolomnya. Diuji dengan Hermes asli
+  (Opus): kolom "Hrg Beli" sengaja tidak dipetakan, baris judul ke-3 dan wilayah dari nama berkas terbaca.
+- Satu daftar harga untuk beberapa wilayah ("(JABODETABEK BANDUNG)") masuk ke semua wilayah yang disebut.
+- Unggah banyak berkas sekaligus (dipilih / di-drop bersamaan, diproses berurutan). Tombol lama "Kirim ke Stage 1"
+  kini "Buat kampanye dari stok ini" dan hanya muncul untuk tabel stok yang tidak dirak.

@@ -239,6 +239,7 @@ class GoogleSync:
         self.triggers: Any = None
         self.pipeline: Any = None
         self.running = False
+        self.progress: dict[str, Any] | None = None   # live: phase, done/total, current item — shown in the panel
         self._task: asyncio.Task | None = None
         self._loop: asyncio.Task | None = None
 
@@ -266,7 +267,8 @@ class GoogleSync:
         files = self.store.get_setting("googleFiles") or {}
         last = self.store.get_setting("googleSyncLast")
         return {"auth": self.auth.status(), "config": {k: cfg[k] for k in ("rekapId", "intervalMin", "enabled")},
-                "running": self.running, "last": last, "files": len(files),
+                "running": self.running, "progress": self.progress if self.running else None, "last": last,
+                "files": len(files),
                 "filesFailed": [{"name": f["name"], "error": f["error"]} for f in files.values() if f.get("error")][:30],
                 "readOnly": True}
 
@@ -296,22 +298,37 @@ class GoogleSync:
     def run_background(self, reason: str, full: bool = False) -> bool:
         if self.running:
             return False
-        self._task = asyncio.get_running_loop().create_task(self.run(reason, full))
+        if not self.config()["rekapId"]:
+            raise ValueError("link file rekap belum diisi")
+        self._begin()                        # running before the reply, so the panel shows it at once
+        self._task = asyncio.get_running_loop().create_task(self._run(reason, full))
         return True
+
+    def _begin(self) -> None:
+        self.running = True
+        self.progress = {"phase": "rekap", "label": "Membaca file rekap", "done": 0, "total": 0, "item": None,
+                         "startedAt": time.time(), "perMinute": round(60 / getattr(self.reader, "gap", 1.2))}
+
+    async def _step(self, phase: str, label: str, done: int = 0, total: int = 0, item: str | None = None) -> None:
+        self.progress = {**(self.progress or {}), "phase": phase, "label": label, "done": done, "total": total, "item": item}
+        await self.emit({"type": "google.sync", "running": True, "progress": self.progress})
 
     # -- one pass ----------------------------------------------------------------------------------
     async def run(self, reason: str = "manual", full: bool = False) -> dict[str, Any]:
         if self.running:
             raise ValueError("sinkron Google sedang berjalan")
-        cfg = self.config()
-        if not cfg["rekapId"]:
+        if not self.config()["rekapId"]:
             raise ValueError("link file rekap belum diisi")
-        self.running = True
+        self._begin()
+        return await self._run(reason, full)
+
+    async def _run(self, reason: str, full: bool) -> dict[str, Any]:
+        cfg = self.config()
         t0, calls0 = time.time(), self.reader.calls
         res: dict[str, Any] = {"at": t0, "reason": reason, "rekap": {}, "read": 0, "skipped": 0, "failed": 0,
                                "rows": {}, "warnings": []}
         await self._agent("working", "gsheet_sync")
-        await self.emit({"type": "google.sync", "running": True})
+        await self._step("rekap", "Membaca file rekap")
         try:
             title, tabs = await self.reader.titles(cfg["rekapId"])
             wanted = [t for t in REKAP_SHEETS if t in tabs]
@@ -326,6 +343,8 @@ class GoogleSync:
                               if "PNL SIMULASI" in n.upper()]
             files = self.store.get_setting("googleFiles") or {}
             seen = set()
+            todo = len({fid for _, _, fid in links})
+            await self._step("files", "Memeriksa file resto", 0, todo)
             for sheet, name, fid in links:
                 if fid in seen:
                     continue
@@ -338,6 +357,7 @@ class GoogleSync:
                 if fresh:
                     res["skipped"] += 1
                     continue
+                await self._step("files", "Membaca file resto", len(seen) - 1, todo, name.split("_")[0].strip())
                 try:
                     got = await self._read_resto(fid, name)
                     f.update(name=name, sheet=sheet, location=got["meta"].get("location"), stamp=stamp,
@@ -351,29 +371,47 @@ class GoogleSync:
                     res["failed"] += 1
                 files[fid] = f
                 self.store.set_setting("googleFiles", files)
-                if res["read"] % 20 == 0 and res["read"]:
-                    await self.emit({"type": "google.sync", "running": True, "progress": res["read"] + res["skipped"],
-                                     "total": len(links)})
             if "LIVE COUNT" in tabs:
+                await self._step("dash", "Membaca dashboard LIVE COUNT")
                 res["dashboards"] = await self._read_dashboards(cfg["rekapId"], full)
             res.update(files=len(seen), apiCalls=self.reader.calls - calls0, seconds=round(time.time() - t0, 1))
-            await asyncio.to_thread(self._source_record, res, title)
+            res["archive"] = {"files": len(files), "rows": await asyncio.to_thread(self._source_record, res, title)}
             await self.emit({"type": "log", "tone": "ok" if not res["failed"] else "warn",
                              "text": f"google_sheets  {title}: {res['read']} file resto dibaca, {res['skipped']} tidak berubah, "
                                      f"{res['failed']} gagal ({reason})"})
+            if self.triggers:                                  # readiness -> analyst -> programs, still "running"
+                src = self.store.get_source(SOURCE_ID)
+                if src:
+                    await self._step("analysis", "Analis menghitung resto sakit, stok & program")
+                    await self.triggers.on_data_changed(src)
+                    res["analysis"] = await asyncio.to_thread(self._analysis)
+            res["seconds"] = round(time.time() - t0, 1)
         except (GoogleError, httpx.HTTPError, ValueError) as exc:
             res["error"] = str(exc)[:300]
             await self.emit({"type": "log", "tone": "err", "text": f"google_sheets  gagal: {exc}"})
         finally:
             self.running = False
+            self.progress = None
             self.store.set_setting("googleSyncLast", res)
             await self._agent("idle", None)
             await self.emit({"type": "google.sync", "running": False, "state": self.state()})
-        if not res.get("error") and self.triggers:
-            src = self.store.get_source(SOURCE_ID)
-            if src:
-                await self.triggers.on_data_changed(src)       # readiness -> analyst -> programs
         return res
+
+    def _analysis(self) -> dict[str, Any]:
+        """What the Analyst made of the archive after this pull — shown next to the pull result."""
+        with self.store._lock:
+            q = lambda sql: self.store._conn.execute(sql).fetchall()  # noqa: E731
+            try:
+                kinds = dict(q("SELECT kind, COUNT(*) FROM problem WHERE status='aktif' GROUP BY kind"))
+                programs = q("SELECT COUNT(*) FROM program WHERE status='usulan'")[0][0]
+            except Exception:  # noqa: BLE001 — tables not created in this process
+                kinds, programs = {}, 0
+        from .analyst import KIND_LABEL
+        h = self.store.get_setting("healthSummary") or {}
+        return {"problems": sum(kinds.values()), "programs": programs,
+                "byKind": [{"kind": k, "label": KIND_LABEL.get(k, k), "count": n}
+                           for k, n in sorted(kinds.items(), key=lambda x: -x[1])],
+                "health": {k: h.get(k) for k in ("total", "sehat", "kurang", "tidak")} if h else None}
 
     async def _agent(self, state: str, tool: str | None) -> None:
         if self.pipeline:
@@ -437,8 +475,9 @@ class GoogleSync:
                 if not full and prev.get("readAt") and (not recent or now - prev["readAt"] < 20 * 3600):
                     continue
                 todo.append((tab, month, key))
-            stat = {"title": title, "kind": kind, "read": 0, "rows": 0}
-            for tab, month, key in todo:
+            stat = {"title": title, "kind": kind, "read": 0, "rows": 0, "tabs": len(todo)}
+            for i, (tab, month, key) in enumerate(todo):
+                await self._step("dash", f"Dashboard {title}", i, len(todo), tab)
                 try:
                     rows = (await self.reader.values(fid, [f"'{tab}'!A1:T60000"]))[0]
                 except GoogleError as exc:
@@ -508,3 +547,4 @@ class GoogleSync:
                                     "warnings": s.get("warnings", [])} for s in res["rekap"].get("sheets", [])],
                    warnings=res["warnings"][:20], polling="hourly", readOnly=True)
         self.store.save_source(src)
+        return summary

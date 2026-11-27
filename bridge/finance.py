@@ -128,15 +128,27 @@ class Finance:
 
     # ----------------------------------------------------------------- inputs
     def _prices(self, region: str) -> dict[str, tuple[str, float, float, str | None, int | None]]:
-        """okey(product) -> (product, hpp, price_inc, sheet, row_no); later rows (newer uploads) win."""
+        """okey(product) -> (product, hpp, price_inc, sheet, row_no); later rows (newer uploads) win. HPP and the selling
+        price may come from different files (COGS sheet + menu price list): each takes its newest value, joined per product."""
         with self.store._lock:
             rows = self.store._conn.execute(
-                "SELECT product, hpp, price_inc, sheet, row_no FROM price_region WHERE region=? AND hpp > 0 "
-                "AND price_inc > 0 ORDER BY valid_from, rowid", (region,)).fetchall()
-        out = {}
+                "SELECT product, hpp, price_inc, sheet, row_no FROM price_region WHERE region=? AND (hpp > 0 OR price_inc > 0) "
+                "ORDER BY valid_from, rowid", (region,)).fetchall()
+        hpp: dict[str, tuple[str, float]] = {}
+        price: dict[str, tuple[str, float, str | None, int | None]] = {}
         for p, h, inc, sh, rn in rows:
-            out[okey(p)] = (p, h, inc, sh, rn)
-            out.setdefault(okey(short(p)), (p, h, inc, sh, rn))
+            if h and h > 0:
+                hpp[okey(p)] = (p, h)
+            if inc and inc > 0:
+                price[okey(p)] = (p, inc, sh, rn)
+        out = {}
+        for k, (p, inc, sh, rn) in price.items():
+            # 'X TA' = take-away version of X (same recipe): without its own HPP it uses X's
+            base = k[:-3].strip() if k.endswith(" TA") else None
+            got = hpp.get(k) or (hpp.get(base) if base else None)
+            if got:
+                out[k] = (p, got[1], inc, sh, rn)
+                out.setdefault(okey(short(p)), (p, got[1], inc, sh, rn))
         return out
 
     def _region_params(self, region: str) -> tuple[float | None, float | None]:

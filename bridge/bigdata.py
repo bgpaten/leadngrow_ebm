@@ -47,7 +47,7 @@ MAX_CHUNK = 8 * 1024 * 1024
 BATCH = 5000
 SMALL_TABLE_ROWS = 2000          # up to this many rows, items are also attached to the source (old behaviour)
 PROGRESS_EVERY = 1.0             # seconds between progress events
-BIG_EXT = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm")
+BIG_EXT = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS uploads (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -232,6 +232,9 @@ def iter_xlsx(path: Path) -> tuple[int, Iterator[tuple[str, int, dict[str, Any],
 def reader_for(path: Path):
     if path.suffix.lower() == ".xlsx":
         return iter_xlsx(path)
+    if path.suffix.lower() == ".xls":                  # legacy Excel 97–2003 (e.g. POS product master export)
+        from .xlsread import iter_xls
+        return iter_xls(path)
     return iter_csv(path)
 
 
@@ -239,6 +242,7 @@ def reader_for(path: Path):
 class BigData:
     def __init__(self, store: Store, emit: Emit, upload_dir: Path, max_bytes: int = 1024 ** 3):
         self.store = store
+        self.librarian: Any = None   # model-assisted filing of sheets the rules do not recognise
         self.emit = emit
         self.dir = upload_dir
         self.tmp = upload_dir / "tmp"
@@ -333,7 +337,7 @@ class BigData:
     def create_upload(self, filename: str, size: int, mime: str, by: str) -> dict[str, Any]:
         filename = Path(filename or "berkas").name[:160]
         if not is_big_table(filename):
-            raise UploadError("upload bertahap untuk .csv, .tsv, .txt, .xlsx — dokumen/gambar pakai upload biasa")
+            raise UploadError("upload bertahap untuk .csv, .tsv, .txt, .xlsx, .xls — dokumen/gambar pakai upload biasa")
         if size <= 0:
             raise UploadError("ukuran berkas tidak valid")
         if size > self.max_bytes:
@@ -516,6 +520,14 @@ class BigData:
 
     async def _after_job(self, sid: str) -> None:
         src = self.store.get_source(sid)
+        if src and src.get("status") == "parsed" and self.librarian and self.shelver:
+            # sheets the rules did not recognise: the Data agent asks the model (pustakawan) and files them again
+            try:
+                if await self.librarian.review(sid):
+                    await asyncio.to_thread(self.shelver.shelve, sid)
+                    src = self.store.get_source(sid)
+            except Exception:  # noqa: BLE001 — filing help must never break an upload
+                log.exception("librarian %s failed", sid)
         if src and src.get("status") == "parsed":
             await self.emit({"type": "source.upsert", "source": _public(src)})
             acc = src.get("schemaAccuracy")

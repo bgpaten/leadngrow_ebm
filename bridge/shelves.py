@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS master_product (name TEXT PRIMARY KEY, category TEXT,
 CREATE TABLE IF NOT EXISTS price_region (product TEXT, region TEXT, hpp REAL, price_ex REAL, price_inc REAL,
   margin_rp REAL, margin_pct REAL, online_price REAL, valid_from TEXT, source_id TEXT, sheet TEXT, row_no INTEGER);
 CREATE INDEX IF NOT EXISTS ix_price_region ON price_region(product, region, valid_from);
+CREATE TABLE IF NOT EXISTS price_channel (product TEXT, region TEXT, channel TEXT, price REAL, valid_from TEXT,
+  source_id TEXT, sheet TEXT, row_no INTEGER);
+CREATE INDEX IF NOT EXISTS ix_price_channel ON price_channel(region, product);
 CREATE TABLE IF NOT EXISTS recipe (product TEXT, region TEXT, ingredient TEXT, qty REAL, unit TEXT, unit_price REAL,
   total REAL, source_id TEXT, sheet TEXT, row_no INTEGER);
 CREATE TABLE IF NOT EXISTS promo_form (id TEXT PRIMARY KEY, region TEXT, title TEXT, period TEXT, area_text TEXT,
@@ -107,6 +110,7 @@ SHELVES: dict[str, str] = {
     "outlet_org": "Master · Resto → SPV → ACM",
     "master_product": "Master · Produk",
     "price_region": "Master · Harga & HPP per wilayah",
+    "price_channel": "Master · Harga per kanal (GoFood, GrabFood, …)",
     "recipe": "Master · Resep / BOM",
     "promo_form": "Promo · Formulir pengajuan",
     "promo_package": "Promo · Paket & harga",
@@ -115,7 +119,7 @@ SHELVES: dict[str, str] = {
     "promo_budget": "Promo · Budget media",
     "sales_daily": "Penjualan · Ringkasan harian",
 }
-PER_SOURCE = ["price_region", "recipe", "promo_form", "promo_package", "promo_target", "promo_target_summary",
+PER_SOURCE = ["price_region", "price_channel", "recipe", "promo_form", "promo_package", "promo_target", "promo_target_summary",
               "promo_budget", "sales_stage", "sales_daily", "sales_cover", "sales_hourly", "pnl_outlet", "target_monthly", "stock_snapshot", "stock_move", "social_insight",
               "item_variance", "pnl_line", "outlet_daily", "resto_file", "outlet_channel_daily", "product_month",
               "outlet_margin"]
@@ -197,6 +201,107 @@ def find_col(cols: list[str], *cands: str) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------------ menu prices
+PRODUCT_COLS = ("nama menu", "menu", "nama produk", "produk", "product", "item", "nama item")
+PRICE_COLS = ("harga jual normal", "harga normal", "harga jual", "harga menu", "harga resto", "harga dine in", "harga", "price")
+ONLINE_COLS = ("harga online", "harga ojol", "harga gofood", "harga grabfood", "harga shopeefood",
+               "harga jual gofood", "harga jual grabfood", "harga jual shopeefood", "harga jual online")
+NOT_PRICE = ("harga beli", "harga pokok", "hpp", "harga modal")   # cost columns are never the selling price
+CHANNEL_RE = re.compile(r"^harga (?:jual )?(gofood|grabfood|shopeefood|online|ojol|maxim|\d+)$")
+REGION_COLS = ("wilayah", "area", "region", "kota", "cabang")
+
+
+def menu_cols(cols: list[str], regions: set[str] | None = None) -> dict[str, Any] | None:
+    """Menu price list layout: product column + a price column (long, with or without a region column) or one price
+    column per region (wide). None when the columns do not look like a price list."""
+    low = {norm(c): c for c in cols if c not in (None, "")}
+    prod = next((low[k] for k in PRODUCT_COLS if k in low), None)
+    if not prod or any("hpp" in k for k in low):
+        return None
+    online = next((low[k] for k in ONLINE_COLS if k in low), None)
+    price = next((low[k] for k in PRICE_COLS if k in low), None) or \
+        next((orig for k, orig in low.items() if k.startswith("harga") and orig != online
+              and not k.startswith(NOT_PRICE) and not CHANNEL_RE.match(k)), None)
+    region = next((low[k] for k in REGION_COLS if k in low), None)
+    wide = [orig for k, orig in low.items() if regions and k in {norm(r) for r in regions}]
+    channels = [orig for k, orig in low.items() if CHANNEL_RE.match(k) and orig != price]
+    extra = {"channels": channels, "variant": low.get("varian") or low.get("variant"),
+             "category": low.get("kategori") or low.get("category")}
+    if price:
+        return {"product": prod, "price": price, "online": online, "region": region, "wide": [], **extra}
+    if len(wide) >= 1:
+        return {"product": prod, "price": None, "online": None, "region": None, "wide": wide, **extra}
+    return None
+
+
+# numbered price columns of the POS "multi jual" export (confirmed by the company, 26 Nov 2026)
+POS_CHANNELS = {"4": "shopeefood", "5": "online lain"}
+
+
+def channel_name(col: str) -> str:
+    """'Harga Jual GoFood' -> 'gofood'; 'Harga Jual 4' -> 'shopeefood'; other numbered columns keep their label."""
+    m = CHANNEL_RE.match(norm(col))
+    if not m:
+        return str(col).strip()
+    return POS_CHANNELS.get(m.group(1), str(col).strip()) if m.group(1).isdigit() else m.group(1)
+
+
+def price_num(v: Any) -> float | None:
+    """Rupiah price: 'Rp 19.000' / '19.000' / '19,000' -> 19000 (thousands separators, no cents on menu prices)."""
+    if isinstance(v, (int, float)):
+        return float(v)
+    t = re.sub(r"[^0-9.,]", "", str(v or ""))
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", t):
+        return float(re.sub(r"[.,]", "", t))
+    return num(t)
+
+
+def menu_rows(rows: list[dict[str, Any]], lay: dict[str, Any], region: str | list[str] | None, sid: str, sheet: str,
+              today: str, channel_rows: list[tuple] | None = None) -> tuple[list[tuple], set[tuple[str, Any]], list[str]]:
+    """-> price_region rows (no HPP: price list only), products (+ category), warnings. Channel prices (GoFood,
+    GrabFood, …) go to channel_rows. A price of 0 means 'not sold there' and is skipped. Spice-level variants (Lv1–3)
+    share one price per product."""
+    prices, products, no_region, bad = [], set(), 0, 0
+    seen: set[tuple[str, str]] = set()
+    fixed = [x for x in (region if isinstance(region, list) else [region]) if x]   # one list for several regions
+    for i, r in enumerate(rows, 1):
+        prod = str(r.get(lay["product"]) or "").strip()
+        if not prod:
+            continue
+        cat = str(r.get(lay.get("category")) or "").strip() or None if lay.get("category") else None
+        regs = [str(r.get(lay["region"]) or "").strip()] if lay.get("region") else (fixed or [None])
+        if lay.get("channels") and channel_rows is not None:
+            for reg0 in regs:
+                for col in lay["channels"]:
+                    v = price_num(r.get(col))
+                    if reg0 and v and v > 0 and (prod, reg0, col) not in seen:
+                        seen.add((prod, reg0, col))
+                        channel_rows.append((prod, reg0, channel_name(col), v, today, sid, sheet, i))
+        pairs = [(c, r.get(c)) for c in lay["wide"]] if lay["wide"] else [(g, r.get(lay["price"])) for g in regs]
+        for reg, val in pairs:
+            inc = price_num(val)
+            if inc is None or inc == 0:
+                continue
+            if inc < 0:
+                bad += 1
+                continue
+            if not reg:
+                no_region += 1
+                continue
+            if (prod, reg) in seen:                       # another variant row of the same product
+                continue
+            seen.add((prod, reg))
+            onl = price_num(r.get(lay["online"])) if lay["online"] else None
+            prices.append((prod, reg, None, round(inc / 1.1, 2), inc, None, None, onl or None, today, sid, sheet, i))
+            products.add((prod, cat))
+    w = []
+    if no_region:
+        w.append(f"{no_region} harga di '{sheet}' tanpa wilayah — beri kolom Wilayah atau sebut wilayah di nama sheet/berkas.")
+    if bad:
+        w.append(f"{bad} harga di '{sheet}' ≤ 0 — dilewati.")
+    return prices, products, w
+
+
 # ------------------------------------------------------------------------ classifier
 # Former companies, now merged into Evalinda Berkah Mandiri (spec §7 #22): their sheets are history, not live data.
 LEGACY_RE = re.compile(r"\bSBA\b|sultan\s*adam", re.I)
@@ -240,6 +345,8 @@ def classify(info: dict[str, Any]) -> str:
         return "promo_target"
     if {"deskripsi", "jml", "harga", "total"} <= cols:
         return "promo_budget"
+    if menu_cols(list(info.get("columns") or [])):
+        return "menu_price"          # daftar harga jual menu (per wilayah: kolom Wilayah, atau satu kolom per wilayah)
     return "unknown"
 
 
@@ -255,6 +362,7 @@ class Shelver:
             from .opsdata import migrate
             migrate(store._conn)
             store._conn.executescript(OMSET_VIEWS)
+            store._conn.execute("DELETE FROM price_region WHERE region LIKE '#%'")   # '#N/A (… XLOOKUP …)' is not a region
             have = {r[1] for r in store._conn.execute("PRAGMA table_info(sales_daily)")}
             for col in ("promo_qty", "promo_subtotal"):        # M6e: archives shelved before PDCA existed
                 if col not in have:
@@ -313,8 +421,22 @@ class Shelver:
             kind = classify(info)
             key = info.get("key", info.get("name", ""))
             name = info.get("name") or key
+            if kind == "unknown" and menu_cols(list(info.get("columns") or []), self.known_regions()):
+                kind = "menu_price"       # wide price list: one column per known region
+            if kind == "menu_price" and LEGACY_RE.search(name):
+                kind = "unknown"          # former companies' price lists never reach the price shelf
             region = region_of(name) if kind in ("cogs", "promo_form", "promo_target", "promo_budget") else None
             res: dict[str, Any] = {"sheet": name, "type": kind, "region": region, "shelves": {}}
+            ai = info.get("aiDecision")
+            if ai:
+                res["ai"] = ai
+            if kind == "menu_price":
+                regs = info.get("regions") or self.regions_in(name, src.get("name") or "")
+                res["region"] = ", ".join(regs) or None
+            if kind == "unknown" and ai and ai.get("type") == "skip":
+                res["type"] = "skip"
+                results.append({**res, "warnings": []})
+                continue
             try:
                 if kind == "cogs":
                     res["shelves"], w = self._cogs(sid, key, region)
@@ -330,12 +452,16 @@ class Shelver:
                     res["shelves"], w = self._social(sid, key)
                 elif kind == "hpp_list":
                     res["shelves"], w = self._hpp_list(sid, key)
+                elif kind == "menu_price":
+                    res["shelves"], w = self._menu_price(sid, key, name, src.get("name") or "")
                 elif kind == "sales":
                     staged, w = self._sales_stage(sid, key)
                     res["shelves"], res["staged"] = {}, staged
                     sales_sheets.append(res)
+                elif ai and ai.get("rejected"):
+                    w = [f"Sheet '{name}' belum dirak — agent mengusulkan {ai.get('proposed') or '?'}, tetapi {ai.get('reason')}."]
                 else:
-                    w = [f"Sheet '{name}' belum dirak — jenisnya belum dikenali (tidak ditebak)."]
+                    w = [f"Sheet '{name}' belum dirak — jenisnya belum dikenali."]
             except Exception as exc:  # noqa: BLE001 — one odd sheet must not stop the others
                 w = [f"Sheet '{name}' gagal dirak: {exc}"]
                 res["type"] = "error"
@@ -539,6 +665,56 @@ class Shelver:
                          num(r.get(c["clicks"])), sid, sheet, row_no))
         self._exec_many("INSERT INTO social_insight VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
         return {"social_insight": len(rows)}, ([f"{bad} baris insight tanpa tanggal dilewati."] if bad else [])
+
+    # -- menu price list (harga jual per wilayah) --------------------------------------
+    def known_regions(self) -> set[str]:
+        with self.store._lock:
+            q = lambda sql: [r[0] for r in self.store._conn.execute(sql).fetchall() if r[0]]  # noqa: E731
+            return set(q("SELECT name FROM master_region") + q("SELECT DISTINCT region FROM master_outlet")
+                       + q("SELECT DISTINCT region FROM price_region"))
+
+    def regions_in(self, *texts: str) -> list[str]:
+        """Every known region named in the sheet / file name — one price list can serve several regions."""
+        regs = sorted(self.known_regions(), key=len, reverse=True)
+        for t in texts:
+            low = norm(t)
+            hits = [r for r in regs if norm(r) and re.search(rf"\b{re.escape(norm(r))}\b", low)]
+            if hits:
+                return hits
+        return []
+
+    def region_in(self, *texts: str) -> str | None:
+        """A known region named in a sheet / file name ('Harga Menu Sumbar.xlsx' -> Sumbar)."""
+        regs = sorted(self.known_regions(), key=len, reverse=True)
+        for t in texts:
+            low = norm(t)
+            hit = next((r for r in regs if norm(r) and re.search(rf"\b{re.escape(norm(r))}\b", low)), None)
+            if hit:
+                return hit
+        return None
+
+    def _menu_price(self, sid: str, sheet: str, name: str, file_name: str) -> tuple[dict[str, int], list[str]]:
+        info = next(sh for sh in self.store.get_source(sid)["sheets"] if sh.get("key", sh.get("name")) == sheet)
+        lay = menu_cols(info["columns"], self.known_regions())
+        if not lay:
+            return {}, [f"Sheet '{name}' tidak terbaca sebagai daftar harga."]
+        rows = list(self.bd.iter_data_rows(sid, sheet))
+        chans: list[tuple] = []
+        regions = info.get("regions") or self.regions_in(name, file_name)
+        prices, products, w = menu_rows(rows, lay, regions, sid, sheet, date.today().isoformat(), chans)
+        unnamed = sorted({c[2] for c in chans if c[2].lower().startswith("harga")})
+        if unnamed:
+            w.append(f"Kolom {', '.join(unnamed)} berisi harga tapi kanalnya belum diketahui — disimpan dengan nama kolomnya.")
+        return self.shelve_prices(sid, prices, products, chans), w
+
+    def shelve_prices(self, sid: str, prices: list[tuple], products: set[tuple[str, Any]],
+                      channels: list[tuple] | None = None) -> dict[str, int]:
+        self._exec_many("INSERT INTO price_region VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", prices)
+        if channels:
+            self._exec_many("INSERT INTO price_channel VALUES(?,?,?,?,?,?,?,?)", channels)
+        self._upsert_products(sorted(products, key=lambda x: x[0]), sid)
+        return {"price_region": len(prices), **({"price_channel": len(channels)} if channels else {}),
+                "master_product": len(products)}
 
     # -- HPP list (filled-in template) -------------------------------------------------
     def _hpp_list(self, sid: str, sheet: str) -> tuple[dict[str, int], list[str]]:

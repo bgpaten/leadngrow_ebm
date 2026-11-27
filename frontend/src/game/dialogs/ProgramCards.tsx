@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { FindingsTable } from './CompetitorPanel'
 import { DataGaps } from './ProblemsPanel'
 import { TrackingBar } from './ProgramTracking'
+import { phaseOf } from './ProgramExecution'
 
 /** M7c · Program alternatives for one problem: goal, actions, cost, projection, feasibility, sources. */
 
@@ -13,15 +14,41 @@ const rp = (v: number | null | undefined) => (v == null ? '—' : `Rp${Math.roun
 const ST: Record<string, string> = { berjalan: 'badge-warning', melenceng: 'badge-error', tercapai: 'badge-success', 'tidak tercapai': 'badge-error', usulan: 'badge-warning', dipilih: 'badge-success', 'tidak dipilih': 'sev-info', ditolak: 'badge-error', kedaluwarsa: 'sev-info' }
 const srcCls = (s: string) => (s.startsWith('arsip') ? 'src-arsip' : s.startsWith('pola') ? 'src-pola' : s.startsWith('diubah') ? 'src-bos' : 'src-asumsi')
 
-export function ProgramsForProblem({ problemId }: { problemId: string }) {
-  const progs = useOffice(s => (s.programs?.programs ?? []).filter(p => p.problemId === problemId))
-  if (progs.length === 0) return null
+/** problemId -> its programs, built once per programs list (not once per card on every store change). */
+const BY_PROBLEM = new WeakMap<ProgramItem[], Map<string, ProgramItem[]>>()
+const NONE: ProgramItem[] = []
+export function programsOf(all: ProgramItem[] | undefined, problemId: string): ProgramItem[] {
+  if (!all) return NONE
+  let idx = BY_PROBLEM.get(all)
+  if (!idx) {
+    idx = new Map()
+    for (const p of all) {
+      const l = idx.get(p.problemId)
+      if (l) l.push(p); else idx.set(p.problemId, [p])
+    }
+    BY_PROBLEM.set(all, idx)
+  }
+  return idx.get(problemId) ?? NONE
+}
+
+export function ProgramsForProblem({ problemId, defaultOpen = false }: { problemId: string; defaultOpen?: boolean }) {
+  const progs = useOffice(s => programsOf(s.programs?.programs, problemId))   // stable reference -> no re-render
   const chosen = progs.find(p => ['dipilih', 'berjalan', 'melenceng', 'tercapai'].includes(p.status))
+  const [open, setOpen] = useState(defaultOpen && !chosen)                   // cards are drawn only when opened
+  if (progs.length === 0) return null
   return (
-    <details className="program-block" open={!chosen}>
-      <summary>{chosen ? `Program dipilih: ${chosen.title}` : `Usulan program (${progs.length} alternatif)`}</summary>
-      <div className="program-grid">{progs.map(p => <ProgramCard key={p.id} p={p} />)}</div>
+    <>
+    {chosen && (
+      <div className="chosen-banner">
+        <span>✓ Program dipilih: <b>{chosen.title}</b> — {phaseOf(chosen).text}</span>
+        <button className="pixel-btn small primary" onClick={() => useOffice.setState({ analisTab: 'program' })}>Lihat persiapan & tugas →</button>
+      </div>
+    )}
+    <details className="program-block" open={open} onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>{chosen ? `Lihat semua alternatif (${progs.length})` : `Usulan program (${progs.length} alternatif) — bandingkan lalu pilih satu`}</summary>
+      {open && <div className="program-grid">{progs.map(p => <ProgramCard key={p.id} p={p} />)}</div>}
     </details>
+    </>
   )
 }
 
@@ -33,7 +60,9 @@ function ProgramCard({ p }: { p: ProgramItem }) {
   const pr = p.projection
   const decide = (d: 'choose' | 'reject') => {
     setBusy(true); setError('')
-    officeClient.decideProgram(p.id, d, notes).catch(e => setError((e as Error).message)).finally(() => setBusy(false))
+    officeClient.decideProgram(p.id, d, notes)
+      .then(() => { if (d === 'choose') useOffice.setState({ analisTab: 'program' }) })   // next step: the agents prepare it
+      .catch(e => setError((e as Error).message)).finally(() => setBusy(false))
   }
   return (
     <div className={cn('program-card', !p.feasible && 'risky', p.status === 'dipilih' && 'chosen')}>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
-import type { HppNeed, Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
+import type { GoogleProgress, GoogleState, HppNeed, Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
 import { cn } from '@/lib/utils'
 import { DataNeedsTable } from './ProblemsPanel'
 
@@ -46,6 +46,67 @@ export function DataCenterDialog({ initialTab }: { initialTab: DcTab }) {
 }
 
 /* ------------------------------------------------------------------ API */
+const num = (n: number) => n.toLocaleString('id-ID')
+const ROW_LABEL: Record<string, string> = {
+  stock_snapshot: 'stok opname', stock_move: 'stok masuk/pakai', item_variance: 'selisih bahan', pnl_line: 'rincian biaya',
+  outlet_daily: 'omset & TC harian', outlet_channel_daily: 'omset per kanal', product_month: 'produk per bulan',
+  outlet_margin: 'margin resto', target_monthly: 'target', pnl_outlet: 'PnL resto', outlet_org: 'struktur ACM/SPV',
+}
+
+/** Live progress of a Google pull: phase, bar, current file, time left. */
+export function GoogleSyncProgress({ p, compact = false }: { p: GoogleProgress | null; compact?: boolean }) {
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t) }, [])
+  if (!p) return <div className="gs-progress"><div className="gs-bar indeterminate"><span /></div><small>Memulai…</small></div>
+  const elapsed = Math.max(0, Date.now() / 1000 - p.startedAt)
+  const pct = p.total ? Math.min(100, Math.round(p.done / p.total * 100)) : null
+  const left = p.phase === 'files' && p.total ? Math.ceil((p.total - p.done) / Math.max(1, p.perMinute)) : null
+  const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+  const step = { rekap: 1, files: 2, dash: 3, analysis: 4 }[p.phase]
+  return (
+    <div className={cn('gs-progress', compact && 'compact')}>
+      <div className="gs-head">
+        <b>Tahap {step}/4 · {p.label}</b>
+        {p.total > 0 && <span>{num(p.done)} / {num(p.total)}{pct !== null ? ` (${pct}%)` : ''}</span>}
+        <span className="push-right muted">{mmss(elapsed)}{left !== null && left > 0 ? ` · sisa ±${left} menit` : ''}</span>
+      </div>
+      <div className={cn('gs-bar', pct === null && 'indeterminate')}><span style={pct !== null ? { width: `${pct}%` } : undefined} /></div>
+      {!compact && <small className="muted">{p.item ? `Sedang: ${p.item}` : ' '}
+        {p.phase === 'files' ? ' · file yang tidak berubah sejak tarikan terakhir dilewati; batas Google ±50 file per menit' : ''}
+        {p.phase === 'analysis' ? ' · setelah ini daftar masalah & usulan program diperbarui' : ''}</small>}
+    </div>
+  )
+}
+
+function GoogleResult({ last }: { last: NonNullable<GoogleState['last']> }) {
+  const setDialog = useOffice(s => s.setDialog)
+  const a = last.analysis
+  return (
+    <div className="gs-result">
+      <small className={cn('muted', last.error && 'text-red-400')}>
+        Tarikan terakhir: {fmtTime(last.at)} ({last.reason}){last.rekap?.title ? ` · ${last.rekap.title}` : ''}
+        {last.error ? ` · gagal: ${last.error}` : ` · ${last.read} file resto dibaca ulang, ${last.skipped} tidak berubah (sudah ada di arsip), ${last.failed} gagal${last.seconds ? ` · ${Math.round(last.seconds)} dtk` : ''}`}
+      </small>
+      {last.dashboards && last.dashboards.length > 0 && (
+        <small className="muted">Dashboard: {last.dashboards.map(d => `${d.title.replace(/ 20\d\d.*$/, '')} — ${d.error ? 'gagal' : d.skipped ? 'dilewati' : d.read ? `${d.read} tab baru` : 'tidak berubah'}`).join(' · ')}</small>
+      )}
+      {last.archive && (
+        <small>Isi arsip dari Google Sheets: <b>{num(last.archive.files)} file resto</b>
+          {Object.entries(last.archive.rows).filter(([, v]) => v > 0).map(([k, v]) => ` · ${ROW_LABEL[k] ?? k} ${num(v)}`).join('')}</small>
+      )}
+      {a && (
+        <div className="gs-analysis">
+          <b>Hasil Analis:</b>
+          {a.health && <span> {a.health.total} resto dinilai — <b className="text-red-400">{a.health.tidak} tidak sehat</b>, {a.health.kurang} kurang sehat, {a.health.sehat} sehat.</span>}
+          <span> {num(a.problems)} masalah aktif ({a.byKind.map(k => `${k.label.toLowerCase()} ${k.count}`).join(', ')}) · {num(a.programs)} usulan program menunggu dipilih Bos.</span>
+          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy', view: 'problems' })}>Lihat masalah →</button>
+          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy', view: 'plan' })}>Pilih program →</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function GooglePanel() {
   const g = useOffice(s => s.google)
   const prog = useOffice(s => s.googleProgress)
@@ -91,14 +152,9 @@ function GooglePanel() {
             <button className="pixel-btn small" disabled={!isBos || busy || g.running || !g.config.rekapId} onClick={() => run(() => officeClient.googleSync(false))}>{g.running ? 'Menarik…' : '↻ Tarik sekarang'}</button>
             <button className="pixel-btn small" disabled={!isBos || busy || g.running || !g.config.rekapId} onClick={() => run(() => officeClient.googleSync(true))} title="baca ulang semua file resto">Tarik semua</button>
           </div>
-          {g.running && <small className="muted">Sedang membaca{prog ? ` ${prog.progress} dari ${prog.total} file resto` : '…'} (±50 file/menit, batas Google)</small>}
-          {last && (
-            <small className={cn('muted', last.error && 'text-red-400')}>
-              Terakhir: {fmtTime(last.at)} ({last.reason}){last.rekap?.title ? ` · ${last.rekap.title}` : ''}
-              {last.error ? ` · gagal: ${last.error}` : ` · ${last.read} file dibaca, ${last.skipped} tidak berubah, ${last.failed} gagal${last.seconds ? ` · ${last.seconds} dtk` : ''}`}
-              {last.rows && Object.keys(last.rows).length > 0 && ` · baris: ${Object.entries(last.rows).map(([k, v]) => `${k} ${v}`).join(', ')}`}
-            </small>
-          )}
+          {g.running && <GoogleSyncProgress p={prog} />}
+          {!g.running && last && <GoogleResult last={last} />}
+          {!g.running && g.config.enabled && last && <small className="muted">Tarikan otomatis berikutnya ±{fmtTime(last.at + g.config.intervalMin * 60)}; Analis langsung menghitung ulang setiap selesai tarik.</small>}
           {g.filesFailed.length > 0 && <details><summary className="text-red-400">{g.filesFailed.length} file gagal dibaca</summary>
             <ul>{g.filesFailed.map(f => <li key={f.name}><small>{f.name}: {f.error}</small></li>)}</ul></details>}
         </>
@@ -187,10 +243,17 @@ function UploadTab() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const handle = async (file: File) => {
+  const handle = async (file: File) => handleMany([file])
+  /** Several files: uploaded one after another (each parsed & shelved by the Data agent as it arrives). */
+  const handleMany = async (list: File[]) => {
     setError(''); setBusy(true)
-    addQuest({ text: `Berkas masuk scanner: ${file.name}`, kind: 'info', roomId: 1 })
-    try { await officeClient.uploadFile(file) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    const errs: string[] = []
+    for (const file of list) {
+      addQuest({ text: `Berkas masuk scanner: ${file.name}`, kind: 'info', roomId: 1 })
+      try { await officeClient.uploadFile(file) } catch (e) { errs.push(`${file.name}: ${(e as Error).message}`) }
+    }
+    setBusy(false)
+    if (errs.length) setError(errs.join(' · '))
   }
 
   // A file dropped straight onto the 3D office lands here.
@@ -206,11 +269,11 @@ function UploadTab() {
     <div>
       <label className={cn('dropzone', over && 'over')}
         onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
-        onDrop={e => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) void handle(f) }}>
-        {busy ? '⏳ Hermes Parser bekerja…' : '📄 Klik atau drop berkas di sini — atau langsung ke lantai kantor 3D'}
-        <input type="file" accept={ACCEPT} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void handle(f); e.target.value = '' }} />
+        onDrop={e => { e.preventDefault(); setOver(false); const fs = Array.from(e.dataTransfer.files); if (fs.length) void handleMany(fs) }}>
+        {busy ? '⏳ Mengunggah… berkas berikutnya menyusul otomatis' : '📄 Klik atau drop berkas di sini (boleh banyak sekaligus) — atau langsung ke lantai kantor 3D'}
+        <input type="file" accept={ACCEPT} multiple className="hidden" onChange={e => { const fs = Array.from(e.target.files ?? []); if (fs.length) void handleMany(fs); e.target.value = '' }} />
       </label>
-      <div className="format-hint">Tabel .csv .xlsx .tsv .txt hingga 1 GB (diunggah bertahap, bisa dilanjutkan) · PDF / gambar / .docx maks 5 MB</div>
+      <div className="format-hint">Tabel .csv .xlsx .xls .tsv .txt hingga 1 GB (diunggah bertahap, bisa dilanjutkan) · PDF / gambar / .docx maks 5 MB</div>
       {uploads.map(u => (
         <div key={u.id} className="parse-card">
           <div className="flex items-center gap-2"><b>{u.name}</b>
@@ -239,7 +302,7 @@ function UploadTab() {
             <details><summary>Pratinjau 3 baris</summary>
               <pre className="json-preview">{JSON.stringify((s.preview ?? []).slice(0, 3), null, 2)}</pre></details>
           </>}
-          {s.kind === 'table' && s.schemaAccuracy != null && <>
+          {s.kind === 'table' && s.schemaAccuracy != null && !(s.classification ?? []).some(c => Object.keys(c.shelves).length > 0) && <>
             <p className="muted">{s.rows} baris · {s.itemCount} item siap dihitung · akurasi skema {s.schemaAccuracy}%</p>
             <MappingView s={s} />
             <details><summary>Pratinjau JSON terstruktur</summary>
@@ -257,7 +320,16 @@ function UploadTab() {
           {s.note && <p className="muted">{s.note}</p>}
           {s.status === 'extracting' && <p className="muted">⏳ Agent Data meminta Hermes membaca berkas (vision/OCR)… bisa 30–90 detik.</p>}
           {s.status === 'needs_ocr' && <OcrButton id={s.id} />}
-          {!(s.big && s.schemaAccuracy == null) && !['queued', 'parsing', 'paused', 'cancelled', 'duplicate', 'error'].includes(s.status) && <SendToStage1 s={s} />}
+          {/\.(png|jpe?g|webp)$/i.test(s.name) && (
+            <div className="flex items-center gap-2">
+              <small className="muted">{s.designRole ? `🎨 Dipakai Desainer sebagai ${s.designRole === 'logo' ? 'logo' : 'contoh desain'}` : 'Gambar promo / desain? Jadikan referensi gaya untuk Desainer:'}</small>
+              {!s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, 'contoh').catch(e => setError((e as Error).message))}>🎨 Contoh desain</button>}
+              {!s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, 'logo').catch(e => setError((e as Error).message))}>Logo</button>}
+              {s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, null).catch(e => setError((e as Error).message))}>Batal</button>}
+            </div>
+          )}
+          {!(s.big && s.schemaAccuracy == null) && !['queued', 'parsing', 'paused', 'cancelled', 'duplicate', 'error'].includes(s.status)
+            && !(s.classification ?? []).some(c => Object.keys(c.shelves).length > 0) && !s.designRole && (s.itemCount ?? 0) > 0 && <SendToStage1 s={s} />}
         </div>
       ))}
     </div>
@@ -266,7 +338,9 @@ function UploadTab() {
 
 const KIND_LABEL: Record<SheetClassification['type'], string> = {
   sales: 'Laporan penjualan', cogs: 'COGS · resep & harga', promo_form: 'Formulir promo', promo_target: 'Target outlet',
-  promo_budget: 'Budget media', unknown: 'Belum dirak', error: 'Gagal dirak',
+  promo_budget: 'Budget media', unknown: 'Belum dirak', error: 'Gagal dirak', skip: 'Lembar bantu · dilewati',
+  menu_price: 'Daftar harga menu', hpp_list: 'Daftar HPP', pnl: 'Laba rugi (PnL)', target: 'Target omset',
+  stock_snapshot: 'Stok', stock_move: 'Mutasi stok', area_cover: 'Area cover ACM/SPV', social_insight: 'Insight sosmed',
 }
 
 /** How each sheet of an upload was recognised and which shelves it filled (M6a-2). */
@@ -279,13 +353,18 @@ function ClassificationView({ s }: { s: SourceRecord }) {
       <summary>Dirapikan ke rak · {cls.length} sheet · {filed.toLocaleString('id-ID')} entri{warnings.length ? ` · ${warnings.length} catatan` : ''}</summary>
       <div className="sheet-list">
         {cls.map(c => (
-          <span key={c.sheet} className={cn('map-chip', c.type === 'unknown' || c.type === 'error' ? 'bad' : 'ok')}
-            title={Object.entries(c.shelves).map(([k, n]) => `${k}: ${n}`).join(', ') || 'tidak ada entri'}>
-            {c.sheet.trim()} · {KIND_LABEL[c.type]}{c.region ? ` · ${c.region}` : ''}
+          <span key={c.sheet} className={cn('map-chip', c.type === 'unknown' || c.type === 'error' ? 'bad' : c.type === 'skip' ? '' : 'ok')}
+            title={[Object.entries(c.shelves).map(([k, n]) => `${k}: ${n}`).join(', ') || 'tidak ada entri', c.ai?.reason].filter(Boolean).join(' · ')}>
+            {c.ai?.by === 'agent' && !c.ai.rejected ? '🤖 ' : ''}{c.sheet.trim()} · {KIND_LABEL[c.type] ?? c.type}{c.region ? ` · ${c.region}` : ''}
+            {Object.keys(c.shelves).length > 0 ? ` · ${Object.values(c.shelves).reduce((a, n) => a + n, 0).toLocaleString('id-ID')} entri` : ''}
             {c.coverage ? ` · ${c.coverage.dateFrom} → ${c.coverage.dateTo} (${c.coverage.days} hari, ${c.coverage.outlets} outlet)` : ''}
           </span>
         ))}
       </div>
+      {cls.filter(c => c.ai?.by === 'agent').map(c => (
+        <small key={c.sheet} className="muted ai-note">🤖 Agent: "{c.sheet.trim()}" {c.ai!.rejected ? `diusulkan sebagai ${KIND_LABEL[c.ai!.proposed as SheetClassification['type']] ?? c.ai!.proposed}, ditolak pemeriksaan` : `dikenali sebagai ${KIND_LABEL[c.type] ?? c.type}`}
+          {c.ai!.reason ? ` — ${c.ai!.reason}` : ''}{c.ai!.aliases && Object.keys(c.ai!.aliases).length ? ` · kolom: ${Object.entries(c.ai!.aliases).map(([a, b]) => `${a}→${b}`).join(', ')}` : ''}</small>
+      ))}
       {warnings.length > 0 && <ul className="shelf-warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
     </details>
   )
@@ -624,8 +703,9 @@ function SendToStage1({ s }: { s: SourceRecord }) {
   if (s.status === 'committed') return <p className="ok-note">✓ Terkirim ke Tahap 1 {s.campaignId ? `· ${s.campaignId}` : ''}</p>
   const blocked = s.kind === 'table' && !s.itemCount
   if (!open) return (
-    <button className="pixel-btn primary small" disabled={blocked} title={blocked ? 'Kolom stok/HPP tidak ditemukan' : ''}
-      onClick={() => setOpen(true)}>🚀 Proses & Kirim ke Stage 1</button>
+    <button className="pixel-btn primary small" disabled={blocked}
+      title={blocked ? 'Kolom stok/HPP tidak ditemukan' : 'Buat kampanye cuci gudang langsung dari daftar stok di berkas ini (jalur lama, tanpa Analis)'}
+      onClick={() => setOpen(true)}>🚀 Buat kampanye dari stok ini</button>
   )
   const send = async () => {
     setBusy(true); setError('')

@@ -246,6 +246,8 @@ class Sources:
                        note=str(data.get("summary") or "")[:300] or None)
             await self.emit({"type": "log", "tone": "ok" if rows else "warn",
                              "text": f"ocr  {src['name']} · {len(rows)} baris · skema {norm['schemaAccuracy']:g}%"})
+            if rows and self.shelver:                        # a menu price picture -> the price shelf, like a sheet
+                src.update(await asyncio.to_thread(self._ocr_prices, sid, src["name"], rows, cols, data.get("summary")))
         except HermesError as exc:
             src.update(status="needs_ocr", lastError=str(exc)[:200], note="OCR gagal — coba Ekstrak ulang")
             await self.emit({"type": "log", "tone": "err", "text": f"ocr  {src['name']} gagal: {exc}"})
@@ -254,6 +256,19 @@ class Sources:
         finally:
             await self.pipeline._agent("data", "idle", None, None)
         return await self._save(src)
+
+    def _ocr_prices(self, sid: str, name: str, rows: list[dict[str, Any]], cols: list[str], summary: Any) -> dict[str, Any]:
+        from datetime import date as _date
+        from .shelves import menu_cols, menu_rows
+        lay = menu_cols(cols, self.shelver.known_regions())
+        if not lay:
+            return {}
+        self.shelver.purge(sid)
+        region = self.shelver.region_in(name, str(summary or ""))
+        prices, products, w = menu_rows(rows, lay, region, sid, "ocr", _date.today().isoformat())
+        counts = self.shelver.shelve_prices(sid, prices, products)
+        return {"classification": [{"sheet": "ocr", "type": "menu_price", "region": region, "shelves": counts, "warnings": w}],
+                "shelfSummary": counts, "warnings": w}
 
     # -------------------------------------------------------- send to stage 1
     async def commit(self, sid: str, draft: dict[str, Any]) -> dict[str, Any]:

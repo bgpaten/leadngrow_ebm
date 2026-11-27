@@ -70,6 +70,11 @@ class Settings:
     publish_mode: str = "mock"  # PUBLISH_MODE=live enables real posting for configured channels
     meta_page_id: str = ""
     meta_page_token: str = ""
+    # AI picture for program materials: any OpenAI-compatible /images/generations endpoint (empty = layout only)
+    image_api_url: str = ""
+    image_api_key: str = ""
+    image_model: str = ""
+    copy_ai: bool = True    # COPY_AI=0: headline/captions from templates only, no Hermes call
     max_discount_pct: float = 30.0
     target_margin_pct: float = 20.0
 
@@ -94,4 +99,8 @@ class Settings:
             publish_mode=os.environ.get("PUBLISH_MODE", "mock"),
             meta_page_id=os.environ.get("META_PAGE_ID", ""),
             meta_page_token=os.environ.get("META_PAGE_TOKEN", ""),
+            image_api_url=os.environ.get("IMAGE_API_URL", "").rstrip("/"),
+            image_api_key=os.environ.get("IMAGE_API_KEY", ""),
+            image_model=os.environ.get("IMAGE_MODEL", ""),
+            copy_ai=os.environ.get("COPY_AI", "1") not in ("0", "false", "off"),
         )

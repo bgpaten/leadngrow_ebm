@@ -229,6 +229,7 @@ class Research:
             await self._step(region, "scout kompetitor", "scout", "hermes:web_search")
             scout = await self.scout(region, analysis)
             await self._idle("scout")
+            await self.emit({"type": "archive.fetch", "agentId": "strategi", "what": f"riwayat promo & penjualan {region}"})
             await self._step(region, "menyusun rencana", "strategi", "program_plan")
             plan = await asyncio.to_thread(self.build_plan, region, analysis, scout, rs, trigger)
             await self._polish(plan)
@@ -236,6 +237,7 @@ class Research:
             await self._idle("strategi")
             await self.emit({"type": "plan.updated", "plan": self._decorate(plan)})
             if self.finance:
+                await self.emit({"type": "archive.fetch", "agentId": "kalkulus", "what": f"harga & HPP {region}"})
                 await self._step(region, "finance menghitung", "kalkulus", "company_method")
                 await self.finance.run_plan(plan["id"])
                 await self._idle("kalkulus")
@@ -288,8 +290,11 @@ class Research:
                        SUM(CASE WHEN date >= ? THEN sales ELSE 0 END),
                        SUM(CASE WHEN date >= ? AND date < ? THEN sales ELSE 0 END)
                 FROM sales_effective WHERE outlet IN ({ph}) GROUP BY outlet""", [r0, p0, r0, *outlets]).fetchall()
-        prices = {okey(p): (p, h, inc) for p, h, inc in conn.execute(
-            "SELECT product, hpp, price_inc FROM price_region WHERE region=?", (region,)).fetchall()}
+        prices: dict[str, tuple[str, Any, Any]] = {}
+        for p, h, inc in conn.execute("SELECT product, hpp, price_inc FROM price_region WHERE region=? ORDER BY valid_from, rowid",
+                                      (region,)).fetchall():
+            old = prices.get(okey(p), (p, None, None))     # HPP and price may come from different files
+            prices[okey(p)] = (p, h if h else old[1], inc if inc else old[2])
 
         by_base: dict[str, str] = {}
         for k, (p, _, _) in prices.items():

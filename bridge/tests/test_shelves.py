@@ -144,7 +144,8 @@ class Helpers(unittest.TestCase):
         self.assertEqual(round500(23406.61), 23500)
 
     def test_classify_unknown_is_not_guessed(self):
-        self.assertEqual(classify({"columns": ["Menu", "Harga"], "rawHead": [["Menu", "Harga"]]}), "unknown")
+        self.assertEqual(classify({"columns": ["Catatan", "Nilai"], "rawHead": [["Catatan", "Nilai"]]}), "unknown")
+        self.assertEqual(classify({"columns": ["Menu", "Harga"], "rawHead": [["Menu", "Harga"]]}), "menu_price")
 
     def test_legacy_company_sheets(self):
         # SBA & Sultan Adam = former companies (now Evalinda Berkah Mandiri): flagged as history

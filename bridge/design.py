@@ -371,6 +371,7 @@ class Design:
     async def _make(self, c: dict[str, Any], style: dict[str, Any], hero: dict[str, Any] | None) -> dict[str, Any]:
         out_dir = self.dir / c["id"]
         out_dir.mkdir(parents=True, exist_ok=True)
+        await self.emit({"type": "archive.fetch", "agentId": "desainer", "what": "contoh desain & logo"})
         if self.pipeline:
             await self.pipeline._agent("desainer", "working", None, "generate_asset")
         try:

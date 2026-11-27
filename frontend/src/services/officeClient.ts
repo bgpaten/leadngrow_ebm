@@ -61,7 +61,7 @@ function connectBridge(): () => void {
 
 
 // ------------------------------------------------------------ chunked upload (M6a-1)
-const BIG_TABLE = /\.(csv|tsv|txt|xlsx|xlsm)$/i
+const BIG_TABLE = /\.(csv|tsv|txt|xlsx|xlsm|xls)$/i
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const cancelled = new Set<string>()
 
@@ -131,7 +131,8 @@ async function uploadChunked(file: File): Promise<SourceRecord> {
     const src = await post<SourceRecord>(`/bridge/uploads/${encodeURIComponent(s.id)}/complete`, {})
     try { localStorage.removeItem(key) } catch { /* ignore */ }
     setUpload(null, s.id)
-    useOffice.getState().applyOfficeEvent({ type: 'source.upsert', source: src })
+    // A small file can be parsed before this reply arrives: never let the 'queued' reply overwrite a newer event.
+    if (!useOffice.getState().sources.some(x => x.id === src.id)) useOffice.getState().applyOfficeEvent({ type: 'source.upsert', source: src })
     return src
   } catch (err) {
     const msg = (err as Error).message
@@ -282,7 +283,8 @@ export const officeClient = {
     useOffice.setState({ google: await post<GoogleState>('/bridge/google/config', cfg, 'PUT') })
   },
   async googleSync(full = false) {
-    useOffice.setState({ google: await post<GoogleState>('/bridge/google/sync', { full }) })
+    const st = await post<GoogleState>('/bridge/google/sync', { full })
+    useOffice.setState({ google: st, googleProgress: st.running ? st.progress ?? null : null })
   },
 
   async editCompetitors(region: string, add: string[], remove: string[]) {
@@ -296,6 +298,19 @@ export const officeClient = {
 
   async decideProgramProposal(id: string, accept: boolean) {
     return post<unknown>(`/bridge/program-proposals/${encodeURIComponent(id)}/decision`, { accept })
+  },
+
+  async regenMaterials(id: string, newPicture = false) {
+    return post<unknown>(`/bridge/programs/${encodeURIComponent(id)}/materials`, { newPicture })
+  },
+  async postMaterial(id: string, channel: string, action: 'post' | 'manual' | 'reset', caption?: string) {
+    return post<unknown>(`/bridge/programs/${encodeURIComponent(id)}/posts/${channel}`, { action, caption })
+  },
+  async prepareProgram(id: string) {
+    return post<unknown>(`/bridge/programs/${encodeURIComponent(id)}/prepare`, {})
+  },
+  async setProgramTask(id: string, taskId: string, done: boolean) {
+    return post<unknown>(`/bridge/programs/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}`, { done }, 'PUT')
   },
 
   async decideProgram(id: string, decision: 'choose' | 'reject', notes = '') {

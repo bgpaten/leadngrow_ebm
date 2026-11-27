@@ -76,6 +76,7 @@ class Programs:
         self.finance = finance
         self.competitors: Any = None
         self.tracker: Any = None      # M7f: proposals & patterns live there
+        self.executor: Any = None     # persiapan eksekusi after a pick
         self.today: Callable[[], date] = date.today
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
@@ -527,4 +528,6 @@ class Programs:
         await self.emit({"type": "log", "tone": "ok" if decision == "choose" else "info",
                          "text": f"bos  program {prog['title']} {'DIPILIH' if decision == 'choose' else 'ditolak'}"
                                  + (f" — {notes}" if notes else "")})
+        if decision == "choose" and self.executor:
+            self.executor.start(program_id)
         return prog

@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any
 
 from .db import Store
-from .pdfw import Pdf
+from .pdfw import M, PAGE_W, Pdf
 from .xlsxw import Workbook
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -131,6 +131,22 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
             "menjadi lebih tepat:"], "table": {
             "headers": ["Data", "Untuk", "Dari mana"], "rows": [[g["need"], g["why"], g["how"]] for g in need],
             "widths": [2.6, 3, 2.4]}})
+    ex = prog.get("execution") or {}
+    if ex.get("tasks"):
+        sections.append({"heading": "Rencana kerja (disiapkan agent)", "table": {
+            "headers": ["#", "Tugas", "PIC", "Tahap", "Tenggat", "Status"],
+            "rows": [[t["id"], t["text"], t["pic"], t["step"], tgl(t["due"]), "selesai" if t.get("done") else "belum"] for t in ex["tasks"]],
+            "widths": [0.4, 3.6, 1.8, 1, 1, 0.8]}})
+    mat = prog.get("materials") or {}
+    assets = mat.get("assets") or []
+    printed = [a for a in assets if a["group"] == "cetak"]
+    social = [a for a in assets if a["group"] == "sosmed"]
+    if printed or social:
+        sections.append({"heading": "Materi untuk dipasang di resto" if printed else "Materi promosi", "paras": [
+            (f"Cetak lalu pasang di outlet: {', '.join(a['label'] for a in printed)}. " if printed else "")
+            + (f"Materi sosmed ({len(social)} gambar) siap di Studio Siaran. " if social else "")
+            + f"Gambar: {mat.get('picture', '-')}; gaya: {mat.get('style', '-')}."],
+            "images": [{"programId": prog["id"], "file": a["id"] + ".png", "label": a["label"]} for a in printed + social[:1]]})
     sections.append({"heading": "Pemantauan", "paras": [
         f"Indikator: {prog['goal']['metric'] or '-'}. Dicek otomatis oleh Analis setiap ada data baru; bila proyeksi tidak "
         "mencapai tujuan pada tenggat, Analis mengusulkan pembaruan program kepada Bos."]})
@@ -197,6 +213,26 @@ def campaign_model(store: Store, c: dict[str, Any]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- render
+def _jpeg(files_dir: Any, im: dict[str, Any]) -> tuple[bytes, int, int] | None:
+    """Material PNG -> JPEG for the PDF (≤ 1600 px wide keeps the file small)."""
+    if not files_dir:
+        return None
+    from pathlib import Path
+    path = Path(files_dir) / im["programId"] / im["file"]
+    try:
+        from PIL import Image
+        import io
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            img.thumbnail((1600, 1600))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            return buf.getvalue(), img.size[0], img.size[1]
+    except (OSError, ImportError):
+        return None
+
+
+
 def to_pdf(m: dict[str, Any]) -> bytes:
     p = Pdf(m["title"], footer=f"leadngrow · {m['file']} · dibuat {tgl(date.today().isoformat())}")
     p.text(40, p.y - 12, "D'BESTO · EVALINDA BERKAH MANDIRI", 9, bold=True, gray=0.3)
@@ -222,6 +258,10 @@ def to_pdf(m: dict[str, Any]) -> bytes:
             p.kv(s["kv"])
         for i, a in enumerate(s.get("list") or [], 1):
             p.para(f"{i}. {a}", indent=8)
+        for im in s.get("images") or []:
+            got = _jpeg(m.get("filesDir"), im)
+            if got:
+                p.image(*got, max_w=PAGE_W - 2 * M, max_h=300, caption=im["label"])
     p.signatures(m["signatures"])
     return p.render()
 

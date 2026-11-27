@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient } from '@/services/officeClient'
 import type { DataNeed, HealthRow, HealthStandard, Problem, Zone } from '../types'
 import { cn } from '@/lib/utils'
-import { ProgramParams, ProgramsForProblem } from './ProgramCards'
+import { ProgramParams, ProgramsForProblem, programsOf } from './ProgramCards'
+import { ProgramBoard } from './ProgramExecution'
 import { FindingsTable } from './CompetitorPanel'
-import { ProgramTracking } from './ProgramTracking'
 
 /** M7a · Analis: masalah yang terdeteksi dari data perusahaan, dengan bukti & diagnosis. */
 
@@ -30,65 +30,201 @@ export function ZoneChip({ z, title }: { z: Zone; title?: string }) {
 
 export function ProblemsPanel() {
   const an = useOffice(s => s.analyst)
+  const progs = useOffice(s => s.programs?.programs)
+  const tab = useOffice(s => s.analisTab)
+  const setTab = (t: 'ringkasan' | 'masalah' | 'program' | 'atur') => useOffice.setState({ analisTab: t })
   const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
-  const [region, setRegion] = useState('')
-  const [acm, setAcm] = useState('')
-  const [showDone, setShowDone] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [draft, setDraft] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const [f, setF] = useState<Filters>({ region: '', acm: '', kind: '', q: '', sev: '', showDone: false })
   const run = (fn: () => Promise<unknown>) => { setBusy(true); setError(''); fn().catch(e => setError((e as Error).message)).finally(() => setBusy(false)) }
-  const all = an?.problems ?? []
-  const regions = Array.from(new Set(all.map(p => p.region).filter(Boolean))) as string[]
-  const acms = Array.from(new Set(all.map(p => p.evidence?.acm).filter(Boolean))) as string[]
-  const list = all.filter(p => (showDone || p.status === 'aktif') && (!region || p.region === region || !p.region)
-    && (!acm || p.evidence?.acm === acm))
-  const active = all.filter(p => p.status === 'aktif')
-  const count = (sev: string) => active.filter(p => p.severity === sev).length
+  const all = an?.problems ?? NO_PROBLEMS
+  const active = useMemo(() => all.filter(p => p.status === 'aktif'), [all])
+  const pc = useMemo(() => {
+    const c = { usulan: 0, siap: 0, jalan: 0, melenceng: 0, selesai: 0 }
+    for (const p of progs ?? []) {
+      if (p.status === 'usulan') c.usulan++
+      else if (p.status === 'dipilih') c.siap++
+      else if (p.status === 'berjalan') c.jalan++
+      else if (p.status === 'melenceng') c.melenceng++
+      else if (p.status === 'tercapai' || p.status === 'tidak tercapai') c.selesai++
+    }
+    return c
+  }, [progs])
+  const waitingProblems = useMemo(() => {
+    const picked = new Set((progs ?? []).filter(p => !['usulan', 'tidak dipilih', 'ditolak', 'kedaluwarsa'].includes(p.status)).map(p => p.problemId))
+    return active.filter(p => !picked.has(p.id)).length
+  }, [progs, active])
+  const h = an?.health
+  const goList = (patch: Partial<Filters>) => { setF({ ...f, ...patch }); setTab('masalah') }
+  const running = pc.siap + pc.jalan + pc.melenceng
 
   return (
     <div className="tab-pane problems-panel">
-      <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
-        <p className="muted" style={{ margin: 0 }}>Analis memantau data penjualan setiap ada data baru dan berkala. Setiap masalah punya bukti angka, diagnosis
-          penyebabnya, dan 1–3 usulan program dengan target, biaya, proyeksi, dan sumber angkanya.</p>
-        <span className="badge badge-error">{count('tinggi')} tinggi</span><span className="badge badge-warning">{count('sedang')} sedang</span>
-        <span className="badge sev-low">{count('rendah')} rendah</span><span className="badge sev-info">{count('info')} peluang</span>
+      <div className="kpi-row">
+        {h && <button className="kpi" onClick={() => setTab('ringkasan')}><small>Resto ({h.total})</small>
+          <b><span className="text-red-400">{h.tidak}</span> · <span style={{ color: '#fbbf24' }}>{h.kurang}</span> · <span style={{ color: '#4ade80' }}>{h.sehat}</span></b>
+          <small>tidak · kurang · sehat</small></button>}
+        <button className="kpi" onClick={() => goList({ sev: '' })}><small>Masalah aktif</small><b>{active.length}</b>
+          <small>{active.filter(p => p.severity === 'tinggi').length} tinggi · {waitingProblems} belum ada program</small></button>
+        <button className="kpi" onClick={() => goList({})}><small>Usulan menunggu Bos</small><b>{pc.usulan}</b><small>pilih / tolak per masalah</small></button>
+        <button className={cn('kpi', pc.melenceng > 0 && 'warn')} onClick={() => setTab('program')}><small>Program berjalan</small><b>{running}</b>
+          <small>{pc.siap} disiapkan · {pc.jalan} jalan{pc.melenceng ? ` · ${pc.melenceng} melenceng` : ''}</small></button>
+        <div className="kpi-actions">
+          <small className="muted">Analisis {an?.lastRun ? new Date(an.lastRun.at * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</small>
+          <button className="pixel-btn small" disabled={!isBos || busy} onClick={() => run(officeClient.runAnalyst)}>↻ Analisis ulang</button>
+        </div>
       </div>
-      <div className="flex items-center gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
-        <select className="pixel-input" value={region} onChange={e => setRegion(e.target.value)}>
+      <nav className="sub-tabs">
+        {([['ringkasan', 'Ringkasan'], ['masalah', `Masalah & usulan (${active.length})`], ['program', `Program berjalan (${running})`], ['atur', '⚙ Pengaturan']] as const)
+          .map(([k, l]) => <button key={k} className={cn(tab === k && 'active')} onClick={() => setTab(k)}>{l}</button>)}
+      </nav>
+      {error && <p className="text-red-400">⚠ {error}</p>}
+
+      {tab === 'ringkasan' && <>
+        <FlowSteps usulan={pc.usulan} running={running} done={pc.selesai} onGo={setTab} />
+        <KindTiles problems={active} onPick={kind => goList({ kind })} />
+        <HealthOverview acm={f.acm} onAcm={acm => goList({ acm })} />
+      </>}
+      {tab === 'masalah' && <ProblemBrowser all={all} f={f} setF={setF} />}
+      {tab === 'program' && <ProgramBoard />}
+      {tab === 'atur' && <Settings isBos={isBos} />}
+    </div>
+  )
+}
+
+type Filters = { region: string; acm: string; kind: string; q: string; sev: string; showDone: boolean }
+
+/** The work cycle, so the Bos always sees what comes next. */
+function FlowSteps({ usulan, running, done, onGo }: { usulan: number; running: number; done: number; onGo: (t: 'masalah' | 'program') => void }) {
+  const steps: [string, string, string, (() => void) | null][] = [
+    ['🩺', 'Analis menemukan masalah', 'otomatis tiap data masuk', null],
+    ['👔', 'Bos memilih program', `${usulan} usulan menunggu`, () => onGo('masalah')],
+    ['🤖', 'Agent menyiapkan', 'tugas, jadwal, anggaran, brief, pesan', () => onGo('program')],
+    ['🏪', 'Tim menjalankan', `${running} program · centang tugas`, () => onGo('program')],
+    ['📡', 'Pemantau mengawal', 'progres vs tujuan dari data', () => onGo('program')],
+    ['📈', 'Hasil jadi pola', `${done} selesai`, () => onGo('program')],
+  ]
+  return (
+    <ol className="flow-steps">{steps.map(([g, t, d, go], i) => (
+      <li key={t} className={cn(go && 'clickable')} onClick={go ?? undefined}>
+        <span className="flow-n">{i + 1}</span><span className="flow-g">{g}</span><b>{t}</b><small>{d}</small>
+      </li>))}</ol>
+  )
+}
+
+function KindTiles({ problems, onPick }: { problems: Problem[]; onPick: (k: string) => void }) {
+  const kinds = useMemo(() => {
+    const m = new Map<string, { label: string; n: number; high: number; impact: number }>()
+    for (const p of problems) {
+      const k = m.get(p.kind) ?? { label: p.kindLabel, n: 0, high: 0, impact: 0 }
+      k.n++; if (p.severity === 'tinggi') k.high++; k.impact += p.impact || 0
+      m.set(p.kind, k)
+    }
+    return [...m.entries()].sort((a, b) => b[1].high - a[1].high || b[1].n - a[1].n)
+  }, [problems])
+  if (!kinds.length) return <p className="muted">Belum ada masalah terdeteksi.</p>
+  return (
+    <div className="kind-tiles">{kinds.map(([k, v]) => (
+      <button key={k} className="kind-tile" onClick={() => onPick(k)}>
+        <b>{v.n}</b><span>{v.label}</span>
+        <small>{v.high ? <span className="text-red-400">{v.high} tinggi</span> : 'tidak ada yang tinggi'}{v.impact ? ` · ±${rp(v.impact)}/hari` : ''}</small>
+      </button>))}</div>
+  )
+}
+
+/** Master–detail: a compact list on the left, the full problem (evidence, diagnosis, programs) on the right. */
+function ProblemBrowser({ all, f, setF }: { all: Problem[]; f: Filters; setF: (f: Filters) => void }) {
+  const [shown, setShown] = useState(PAGE)
+  const [sel, setSel] = useState<string | null>(null)
+  const set = (patch: Partial<Filters>) => setF({ ...f, ...patch })
+  const { regions, acms, kinds, list } = useMemo(() => {
+    const base = all.filter(p => (f.showDone || p.status === 'aktif') && (!f.region || p.region === f.region || !p.region)
+      && (!f.acm || p.evidence?.acm === f.acm))
+    const km = new Map<string, { label: string; n: number }>()
+    for (const p of base) { const k = km.get(p.kind); if (k) k.n++; else km.set(p.kind, { label: p.kindLabel, n: 1 }) }
+    const t = f.q.trim().toLowerCase()
+    const list = base.filter(p => (!f.kind || p.kind === f.kind) && (!f.sev || p.severity === f.sev)
+      && (!t || `${p.title} ${p.summary} ${p.region ?? ''}`.toLowerCase().includes(t)))
+      .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity] || (b.impact ?? 0) - (a.impact ?? 0))
+    return { regions: (Array.from(new Set(all.map(p => p.region).filter(Boolean))) as string[]).sort(),
+      acms: (Array.from(new Set(all.map(p => p.evidence?.acm).filter(Boolean))) as string[]).sort(),
+      kinds: [...km.entries()].sort((a, b) => b[1].n - a[1].n), list }
+  }, [all, f])
+  useEffect(() => setShown(PAGE), [f])
+  const cur = list.find(p => p.id === sel) ?? list[0]
+  const progs = useOffice(s => s.programs?.programs)
+  return (
+    <>
+      <div className="filter-bar">
+        <input className="pixel-input grow" placeholder="🔍 cari resto / produk / wilayah…" value={f.q} onChange={e => set({ q: e.target.value })} />
+        <select className="pixel-input" value={f.kind} onChange={e => set({ kind: e.target.value })}>
+          <option value="">Semua jenis</option>{kinds.map(([k, v]) => <option key={k} value={k}>{v.label} ({v.n})</option>)}
+        </select>
+        <select className="pixel-input" value={f.sev} onChange={e => set({ sev: e.target.value })}>
+          <option value="">Semua tingkat</option>{['tinggi', 'sedang', 'rendah', 'info'].map(x => <option key={x} value={x}>{x === 'info' ? 'peluang' : x}</option>)}
+        </select>
+        <select className="pixel-input" value={f.region} onChange={e => set({ region: e.target.value })}>
           <option value="">Semua wilayah</option>{regions.map(r => <option key={r} value={r}>{r}</option>)}
         </select>
-        {acms.length > 0 && <select className="pixel-input" value={acm} onChange={e => setAcm(e.target.value)}>
-          <option value="">Semua ACM</option>{acms.sort().map(a => <option key={a} value={a}>ACM {a}</option>)}
+        {acms.length > 0 && <select className="pixel-input" value={f.acm} onChange={e => set({ acm: e.target.value })}>
+          <option value="">Semua ACM</option>{acms.map(a => <option key={a} value={a}>ACM {a}</option>)}
         </select>}
-        <label className="muted"><input type="checkbox" checked={showDone} onChange={e => setShowDone(e.target.checked)} /> tampilkan yang sudah selesai</label>
-        <small className="muted push-right">Analisis terakhir: {an?.lastRun ? new Date(an.lastRun.at * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—'}</small>
-        <button className="pixel-btn small" disabled={!isBos || busy} onClick={() => run(officeClient.runAnalyst)}>↻ Analisis sekarang</button>
+        <label className="muted"><input type="checkbox" checked={f.showDone} onChange={e => set({ showDone: e.target.checked })} /> + selesai</label>
+        {(f.q || f.kind || f.sev || f.region || f.acm) && <button className="pixel-btn small" onClick={() => setF({ region: '', acm: '', kind: '', q: '', sev: '', showDone: f.showDone })}>✕ reset</button>}
       </div>
-      {error && <p className="text-red-400">⚠ {error}</p>}
-      <HealthOverview acm={acm} onAcm={setAcm} />
-      <ProgramTracking />
-      {list.length === 0 && <p className="muted">Belum ada masalah terdeteksi{all.length === 0 ? ' — butuh laporan penjualan minimal ±5 minggu (7 hari terbaru + 28 hari pembanding).' : '.'}</p>}
-      <div className="problem-list">{list.map(p => <ProblemCard key={p.id} p={p} />)}</div>
+      {list.length === 0 ? <p className="muted">Tidak ada masalah dengan saringan ini.</p> : (
+        <div className="master-detail">
+          <div className="md-list">
+            <small className="muted">{list.length} masalah · paling parah & dampak terbesar di atas</small>
+            {list.slice(0, shown).map(p => {
+              const pp = programsOf(progs, p.id)
+              const picked = pp.find(x => !['usulan', 'tidak dipilih', 'ditolak', 'kedaluwarsa'].includes(x.status))
+              return (
+                <button key={p.id} className={cn('md-row', `sev-${p.severity}`, cur?.id === p.id && 'active')} onClick={() => setSel(p.id)}>
+                  <span className="md-dot" />
+                  <span className="md-main"><b>{p.title}</b>
+                    <small>{p.kindLabel}{p.region ? ` · ${p.region}` : ''}{p.impact ? ` · ±${rp(p.impact)}/hari` : ''}</small></span>
+                  <span className={cn('md-tag', picked ? 'ok' : pp.length ? 'wait' : '')}>{picked ? '✓ program' : pp.length ? `${pp.filter(x => x.status === 'usulan').length} usulan` : '—'}</span>
+                </button>)
+            })}
+            {list.length > shown && <button className="pixel-btn small" onClick={() => setShown(shown + PAGE)}>Tampilkan {Math.min(PAGE, list.length - shown)} lagi ({list.length - shown} tersisa)</button>}
+          </div>
+          <div className="md-detail">{cur && <ProblemCard key={cur.id} p={cur} />}</div>
+        </div>
+      )}
+    </>
+  )
+}
 
+function Settings({ isBos }: { isBos: boolean }) {
+  const an = useOffice(s => s.analyst)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  return (
+    <>
+      <p className="muted">Angka di sini menentukan kapan sesuatu disebut masalah dan bagaimana program dihitung. Setiap perubahan langsung dianalisis ulang.</p>
       <SickStandard />
       <ProgramParams />
-
-      <details className="mt-2"><summary>Aturan deteksi (Bos dapat mengubah)</summary>
+      <details className="mt-2"><summary>Aturan deteksi omset & produk</summary>
         <div className="std-grid">
           {Object.entries(an?.rules ?? {}).filter(([k]) => RULE_LABEL[k]).map(([k, v]) => (
             <label key={k}>{RULE_LABEL[k]}
               <input className="pixel-input" type="number" disabled={!isBos} value={draft[k] ?? String(v)} onChange={e => setDraft({ ...draft, [k]: e.target.value })} /></label>
           ))}
           <button className="pixel-btn small" disabled={!isBos || busy || !Object.keys(draft).length}
-            onClick={() => run(async () => { await officeClient.setAnalystRules(Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)]))); setDraft({}) })}>Simpan & analisis ulang</button>
+            onClick={() => { setBusy(true); officeClient.setAnalystRules(Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)]))).then(() => setDraft({})).finally(() => setBusy(false)) }}>Simpan & analisis ulang</button>
         </div>
       </details>
-    </div>
+    </>
   )
 }
 
-function ProblemCard({ p }: { p: Problem }) {
+const PAGE = 20
+const NO_PROBLEMS: Problem[] = []
+const SEV_ORDER: Record<string, number> = { tinggi: 0, sedang: 1, rendah: 2, info: 3 }
+
+const ProblemCard = memo(function ProblemCard({ p }: { p: Problem }) {
   const e = p.evidence
   const d = p.diagnosis
   return (
@@ -127,12 +263,12 @@ function ProblemCard({ p }: { p: Problem }) {
         </details>
       ) : null}
       {p.dataGaps && p.dataGaps.length > 0 && <DataGaps gaps={p.dataGaps} />}
-      <ProgramsForProblem problemId={p.id} />
+      <ProgramsForProblem problemId={p.id} defaultOpen />
       <small className="muted">Bukti: {e.recentFrom ? `${e.recentFrom} – ${e.to} vs ${e.baseFrom} – ${e.baseTo}`
         : p.kind === 'resto_sakit' ? `PnL simulasi ${e.from} – ${e.to}` : e.date ?? e.to ?? ''}{p.impact ? ` · dampak ±${rp(p.impact)}/hari` : ''}</small>
     </div>
   )
-}
+})
 
 export function DataGaps({ gaps, title = 'Agar lebih optimal, butuh data' }: { gaps: { need: string; why: string; how: string }[]; title?: string }) {
   return (
@@ -179,6 +315,7 @@ function SickSides({ p }: { p: Problem }) {
 function HealthOverview({ acm, onAcm }: { acm: string; onAcm: (a: string) => void }) {
   const an = useOffice(s => s.analyst)
   const [q, setQ] = useState('')
+  const [allOpen, setAllOpen] = useState(false)
   const h = an?.health
   if (!h) return null
   const rows = (an?.healthRows ?? []).filter((r: HealthRow) => (!acm || r.acm === acm) && (!q || r.outlet.toLowerCase().includes(q.toLowerCase())))
@@ -200,7 +337,8 @@ function HealthOverview({ acm, onAcm }: { acm: string; onAcm: (a: string) => voi
       </table>
       <small className="muted">Klik ACM untuk menyaring masalah & daftar resto. Urutan: rata-rata capaian terendah dulu.</small>
       {h.mismatch.length > 0 && <small className="text-red-400">Status di sheet berbeda dengan hitungan standar: {h.mismatch.map(m => `${m.outlet} (sheet ${m.sheet}, hitung ${m.computed} ${m.score}%)`).join(' · ')}</small>}
-      <details><summary>Semua resto ({rows.length}{acm ? ` · ACM ${acm}` : ''})</summary>
+      <details onToggle={e => setAllOpen((e.target as HTMLDetailsElement).open)}><summary>Semua resto ({rows.length}{acm ? ` · ACM ${acm}` : ''})</summary>
+        {allOpen && <>
         <input className="pixel-input" placeholder="cari resto…" value={q} onChange={e => setQ(e.target.value)} />
         <table className="plan-table health-table">
           <thead><tr><th>Resto</th><th>ACM / SPV</th>{SIDE_NAMES.map(n => <th key={n}>{n}</th>)}<th>Capaian</th><th>Status</th></tr></thead>
@@ -210,6 +348,7 @@ function HealthOverview({ acm, onAcm }: { acm: string; onAcm: (a: string) => voi
               {r.zones.map((z, i) => <td key={i}><ZoneChip z={z} title={val(i, r.values[i])} /> <small>{val(i, r.values[i])}</small></td>)}
               <td>{r.score}%</td><td><span className={cn('badge', STATUS_BADGE[r.status])}>{r.status}</span></td></tr>))}</tbody>
         </table>
+        </>}
       </details>
     </details>
   )

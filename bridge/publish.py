@@ -27,7 +27,9 @@ class Publisher:
     def status(self) -> dict[str, Any]:
         return {"mode": self.mode, "channels": {
             "facebook": "siap" if self.meta_page_id and self.meta_page_token else "belum dikonfigurasi",
-            "instagram": "adapter belum ada", "tiktok": "adapter belum ada", "whatsapp": "adapter belum ada"}}
+            "instagram": "adapter belum ada", "tiktok": "adapter belum ada", "whatsapp": "adapter belum ada"},
+            "posting": {ch: {"ready": ok, "why": why} for ch in ("instagram", "facebook", "tiktok", "whatsapp")
+                        for ok, why in [self.can_post(ch)]}}
 
     @staticmethod
     def message(c: dict[str, Any]) -> str:
@@ -47,6 +49,29 @@ class Publisher:
             else:
                 out.append({"channel": ch, "status": "skipped", "detail": "adapter kanal ini belum tersedia"})
         return out
+
+    def can_post(self, channel: str) -> tuple[bool, str]:
+        """Program materials: is a one-click post possible for this channel right now?"""
+        if self.mode != "live":
+            return False, "API posting belum terhubung (PUBLISH_MODE=mock)"
+        if channel == "facebook":
+            return (True, "Page Facebook") if self.meta_page_id and self.meta_page_token else (False, "META_PAGE_ID / META_PAGE_TOKEN belum diisi")
+        return False, "API kanal ini belum tersedia"
+
+    async def post_material(self, channel: str, caption: str, image: bytes) -> dict[str, Any]:
+        ok, why = self.can_post(channel)
+        if not ok:
+            return {"status": "skipped", "detail": why}
+        try:                                  # Facebook Page photo post: POST /{page-id}/photos (image + caption)
+            async with httpx.AsyncClient(timeout=60) as client:
+                r = await client.post(f"{GRAPH}/{self.meta_page_id}/photos", data={"caption": caption, "access_token": self.meta_page_token},
+                                      files={"source": ("materi.png", image, "image/png")})
+            body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            if r.status_code >= 400:
+                return {"status": "error", "detail": str((body.get("error") or {}).get("message") or f"HTTP {r.status_code}")[:200]}
+            return {"status": "terposting", "postId": body.get("post_id") or body.get("id"), "detail": "terposting ke Page"}
+        except httpx.HTTPError as exc:
+            return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"[:200]}
 
     async def _facebook(self, c: dict[str, Any]) -> dict[str, Any]:
         try:

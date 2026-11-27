@@ -10,6 +10,7 @@ import { CharacterDialog } from './dialogs/Character'
 import { TriggerDialog } from './dialogs/Triggers'
 import { IntelDialog } from './dialogs/Intel'
 import { ProgramPlanDialog } from './dialogs/ProgramPlan'
+import { BroadcastStudio } from './dialogs/BroadcastStudio'
 import { DesignStudioDialog } from './dialogs/DesignStudio'
 import { OFFICE_MODE } from '../services/officeClient'
 import type { CampaignDraft, ScrapeFinding, PdcaResult } from './types'
@@ -27,7 +28,7 @@ export function Dialogs() {
         <motion.div className="dialog-backdrop"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onClick={close}>
-          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy', 'plan-queue', 'design'] : [])].includes(dialog.kind ?? '') && 'wide')}
+          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy', 'plan-queue', 'design', 'broadcast'] : [])].includes(dialog.kind ?? '') && 'wide')}
             initial={{ scale: 0.9, y: 20, opacity: 0 }} animate={{ scale: 1, y: 0, opacity: 1 }} exit={{ scale: 0.92, y: 10, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             onClick={e => e.stopPropagation()}>
@@ -58,7 +59,8 @@ function DialogTitle({ children, icon }: { children: React.ReactNode; icon: stri
 
 /* ---------------- Strategy board ---------------- */
 function StrategyDialog() {
-  if (OFFICE_MODE === 'bridge') return <ProgramPlanDialog manual={<ManualCampaignForm embedded />} />
+  const view = useOffice(s => s.dialog.view)
+  if (OFFICE_MODE === 'bridge') return <ProgramPlanDialog manual={<ManualCampaignForm embedded />} initialView={view} />
   return <ManualCampaignForm />
 }
 
@@ -130,6 +132,7 @@ function MarginDialog() {
 
 /* ---------------- Broadcast ---------------- */
 function BroadcastDialog() {
+  if (OFFICE_MODE === 'bridge') return <BroadcastStudio />
   return <div className="dialog-body"><DialogTitle icon="📣">STUDIO SIARAN · Tahap 8</DialogTitle>
     <div className="channel-row">
       {['Facebook','Instagram','TikTok','WhatsApp'].map(c => <div key={c} className="channel-card">📶 {c}</div>)}

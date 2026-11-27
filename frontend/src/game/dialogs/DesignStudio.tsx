@@ -3,6 +3,7 @@ import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '@/services/officeClient'
 import type { PlanCampaign } from '../types'
 import { cn } from '@/lib/utils'
+import { ProgramMaterialsGallery } from './BroadcastStudio'
 
 /** M6d · Studio Desain: referensi desain perusahaan → gaya yang dipelajari → banner per kampanye. */
 
@@ -77,6 +78,8 @@ export function DesignStudioDialog() {
         )}
       <button className="pixel-btn small" disabled={!isBos || !!busy || refs.length === 0} onClick={() => run('learn', officeClient.learnDesign)}>
         {busy === 'learn' ? '⏳ Mempelajari…' : '↻ Pelajari ulang gaya'}</button>
+
+      <ProgramMaterialsGallery />
 
       <h4 className="section-title">Banner kampanye ({campaigns.length})</h4>
       {campaigns.length === 0 && <p className="muted">Banner dibuat otomatis saat kampanye Rencana Program sampai ke Bos (Finance lengkap).</p>}

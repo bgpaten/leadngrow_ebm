@@ -122,6 +122,8 @@ def apctc_month(rows: list[list[Any]], sid: str, sheet: str) -> tuple[list[tuple
                       num(col(row, "apc online")), num(col(row, "tc offline")), num(col(row, "apc offline")), omset, None,
                       sid, sheet, k))
         area = str(col(row, "area") or "").strip()
+        if area.startswith("#"):                       # '#N/A (Did not find value … in XLOOKUP …)': lookup error, no region
+            area = ""
         if area:
             outlets[loc] = (loc, region_name(area), area.upper())
     return daily, list(outlets.values())

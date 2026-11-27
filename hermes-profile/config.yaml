@@ -6,12 +6,18 @@ version: 3
 
 # ─── Model & Provider ──────────────────────────────────────────────
 model:
-  provider: openrouter
-  name: anthropic/claude-3.5-sonnet
-  # Fallback chain for resilience
-  fallback:
-    - openrouter:google/gemini-2.5-pro
-    - openrouter:meta-llama/llama-3.1-405b-instruct
+  # Same provider as the default profile (custom OpenAI-compatible router); only the model differs.
+  # The key is read from the env var named in key_env (profile .env) — never put the key itself here.
+  provider: custom
+  base_url: https://router.ahyarpattani.com/v1
+  key_env: HERMES_CUSTOM_CUSTOM_API_KEY
+  default: cl-of/claude-opus-5-5
+  context_length: 128000
+providers:
+  custom:
+    base_url: https://router.ahyarpattani.com/v1
+    key_env: HERMES_CUSTOM_CUSTOM_API_KEY
+    context_length: 128000
 
 # ─── API Keys (loaded from .env) ───────────────────────────────────
 # OPENROUTER_API_KEY=sk-or-...
@@ -21,7 +27,7 @@ model:
 api_server:
   enabled: true
   host: "0.0.0.0"
-  port: 8080
+  port: 8081   # 8080 is the default profile's gateway
   # api_key: ""  # optional: set in .env as API_SERVER_KEY for auth
   cors:
     enabled: true

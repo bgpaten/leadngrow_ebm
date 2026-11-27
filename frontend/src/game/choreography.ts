@@ -1,6 +1,6 @@
 import { useOffice, AGENT_SEEDS } from './store'
 import { AGENT_FOR_STAGE, ROOM_FOR_STAGE, TRAY, WORKSPOTS, getRoom, BOSS_START } from './map'
-import { enqueue, setCarrying, walkTo } from './movement'
+import { enqueue, isBusy, setCarrying, walkTo } from './movement'
 import type { Campaign, CampaignStatus, Point } from './types'
 
 /**
@@ -70,11 +70,65 @@ function onStatus(c: Campaign, from: CampaignStatus, to: CampaignStatus) {
   }
 }
 
+/** An agent needs data from the archive: Data (the archivist) brings the folder to its desk; when Data is busy,
+ *  the agent walks to the archive and back itself. */
+function fetchFromArchive(agentId: string, what: string) {
+  const s = useOffice.getState()
+  const shelf = getRoom(1).stand
+  const desk = WORKSPOTS[agentId] ?? home(agentId)
+  const name = AGENT_SEEDS.find(a => a.id === agentId)?.name ?? agentId
+  const data = s.agents.find(a => a.id === 'data')
+  if (agentId !== 'data' && data && data.state === 'idle' && !isBusy('data')) {
+    s.patchAgent('data', { speech: `Mengantar ${what} ke ${name}` })
+    enqueue('data', async () => {
+      await walkTo('data', shelf)
+      setCarrying('data', true)
+      await walkTo('data', desk)
+      setCarrying('data', false)
+      useOffice.getState().patchAgent('data', { speech: undefined })
+      await walkTo('data', home('data'))
+    })
+    return
+  }
+  s.patchAgent(agentId, { speech: `Mengambil ${what} di Ruang Arsip` })
+  enqueue(agentId, async () => {
+    await walkTo(agentId, shelf)
+    setCarrying(agentId, true)
+    await walkTo(agentId, desk)
+    setCarrying(agentId, false)
+  })
+}
+
+/** While a job runs for a long time the agent keeps moving around its own room (scanner, shelves, desk) instead of
+ *  standing still — so a busy agent looks busy. */
+const lastMove = new Map<string, number>()
+function patrol() {
+  const s = useOffice.getState()
+  if (!s.playing) return
+  const now = Date.now()
+  for (const a of s.agents) {
+    if (a.state !== 'working' && a.state !== 'thinking') { lastMove.delete(a.id); continue }
+    if (isBusy(a.id)) continue
+    const since = lastMove.get(a.id)
+    if (since === undefined) { lastMove.set(a.id, now); continue }
+    if (now - since < 4500 / s.speed) continue
+    const seed = AGENT_SEEDS.find(x => x.id === a.id)
+    const room = seed ? getRoom(ROOM_FOR_STAGE[seed.stage] ?? 1) : null
+    if (!room) continue
+    const spots = [...room.interactables.map(i => ({ x: i.x, y: i.y + 1 })), room.stand, WORKSPOTS[a.id] ?? seed!.home]
+      .filter(p => p.x !== a.pos.x || p.y !== a.pos.y)
+    const to = spots[Math.floor(Math.random() * spots.length)]
+    lastMove.set(a.id, now)
+    if (to) enqueue(a.id, () => walkTo(a.id, to))
+  }
+}
+
 export function startChoreography(): () => void {
+  const timer = setInterval(patrol, 1500)
   const seen = new Map<string, { stage: number; status: CampaignStatus }>()
   for (const c of useOffice.getState().campaigns) seen.set(c.id, { stage: c.stage, status: c.status })
 
-  return useOffice.subscribe((s, prev) => {
+  const unsub = useOffice.subscribe((s, prev) => {
     if (s.campaigns !== prev.campaigns) {
       // A snapshot (reconnect) replaces the list: remember it without replaying history.
       const isSnapshot = s.campaigns.length > 0 && prev.campaigns.length === 0 && seen.size === 0
@@ -87,14 +141,23 @@ export function startChoreography(): () => void {
       }
       if (s.campaigns.length === 0) seen.clear()
     }
+    if (s.archiveFetch && s.archiveFetch !== prev.archiveFetch) fetchFromArchive(s.archiveFetch.agentId, s.archiveFetch.what)
+    if (s.handoff && s.handoff !== prev.handoff) {       // program folder: one desk to the next
+      const to = WORKSPOTS[s.handoff.to]
+      if (to) carry(s.handoff.from, to)
+    }
     if (s.agents !== prev.agents) {
       for (const a of s.agents) {
         const was = prev.agents.find(p => p.id === a.id)
-        if (a.state === 'working' && was?.state !== 'working') {
+        const busy = (st?: string) => st === 'working' || st === 'thinking'
+        if (busy(a.state) && !busy(was?.state)) {
           const spot = WORKSPOTS[a.id]
           if (spot) enqueue(a.id, () => walkTo(a.id, spot))
+        } else if (a.state === 'idle' && busy(was?.state)) {
+          enqueue(a.id, () => walkTo(a.id, home(a.id)))     // job done: back to its own spot
         }
       }
     }
   })
+  return () => { clearInterval(timer); unsub() }
 }

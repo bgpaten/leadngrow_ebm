@@ -30,6 +30,8 @@ OfficeEvents pushed on /bridge/ws (JSON, one per message):
     problems.updated  {analyst}        M7a problems found by the Analyst (+ rules, last run)
     programs.updated  {programs}       M7c program alternatives per problem (+ params)
     competitors.updated {competitors}  M7d competitor lists, research runs, findings
+    program.execution {programId, execution}  persiapan eksekusi of a chosen program (tasks, budget, brief, message)
+    agent.handoff     {from, to, programId}   the program folder goes from one agent's desk to the next
 """
 from __future__ import annotations
 
@@ -65,6 +67,9 @@ from .needs import data_needs
 from .programs import Programs
 from .competitors import Competitors
 from .tracking import Tracker
+from .execution import Executor
+from .materials import CHANNELS, Materials
+from .librarian import Librarian
 from .shelves import Shelver
 from .hermes import HermesError
 
@@ -82,7 +87,8 @@ class Bus:
     async def emit(self, ev: dict[str, Any]) -> None:
         if ev["type"] not in ("agent.message", "source.progress", "research.status", "plan.updated", "pdca.updated",
                               "design.updated"):  # high-frequency, not worth persisting
-            if ev["type"] not in ("problems.updated", "programs.updated", "competitors.updated", "google.sync"):
+            if ev["type"] not in ("problems.updated", "programs.updated", "competitors.updated", "google.sync",
+                                  "program.execution", "program.materials", "agent.handoff", "archive.fetch"):
                 self.store.log_event(ev)
         for q in list(self.subs):
             if q.qsize() < 500:
@@ -95,6 +101,19 @@ class CampaignDraft(BaseModel):
     scheduleType: Literal["annual", "incidental"] = "incidental"
     discountPct: float = Field(ge=0, le=100)
     dataSources: list[str] = []
+
+
+class MaterialRegenIn(BaseModel):
+    newPicture: bool = False
+
+
+class PostIn(BaseModel):
+    action: Literal["post", "manual", "reset"] = "post"
+    caption: str | None = Field(default=None, max_length=2200)
+
+
+class TaskDoneIn(BaseModel):
+    done: bool
 
 
 class Decision(BaseModel):
@@ -255,6 +274,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.bigdata.pipeline = pipeline
         app.state.shelver = Shelver(store, app.state.bigdata)
         app.state.bigdata.shelver = app.state.sources.shelver = app.state.shelver
+        app.state.bigdata.librarian = Librarian(store, hermes, bus.emit, app.state.bigdata, app.state.shelver, pipeline)
         app.state.readiness = Readiness(store, bus.emit)
         app.state.readiness.triggers = app.state.triggers
         app.state.triggers.readiness = app.state.readiness
@@ -281,6 +301,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.tracker = Tracker(store, bus.emit, app.state.programs, app.state.readiness)
         app.state.tracker.today = app.state.research.today
         app.state.programs.tracker = app.state.tracker
+        mat_dir = settings.db_path.parent / ("materials" if settings.db_path.stem == "leadngrow" else f"materials-{settings.db_path.stem}")
+        app.state.materials = Materials(store, bus.emit, app.state.programs, hermes, mat_dir,
+                                        settings, app.state.design)
+        app.state.executor = Executor(store, bus.emit, app.state.programs, app.state.materials)
+        app.state.programs.executor = app.state.executor
         if settings.scheduler_enabled:
             app.state.analyst.start(float(os.environ.get("ANALYST_INTERVAL_S", "3600")))
             app.state.google.start()
@@ -809,6 +834,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         problem = next((p for p in app.state.analyst.problems() if p["id"] == prog["problemId"]), None)
         siblings = [p for p in app.state.programs.list_programs(include_old=True) if p["problemId"] == prog["problemId"]]
         model = await asyncio.to_thread(program_model, app.state.store, prog, problem, siblings)
+        model["filesDir"] = str(app.state.materials.dir)
         return await asyncio.to_thread(_report, model, fmt)
 
     @app.get("/bridge/reports/campaign/{cid}.{fmt}")
@@ -870,6 +896,66 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, f"program {prog_id} tidak ada") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/bridge/programs/{prog_id}/prepare", status_code=202)
+    async def program_prepare(prog_id: str, _: User = Depends(require_bos)) -> dict[str, Any]:
+        prog = app.state.programs.get(prog_id)
+        if not prog:
+            raise HTTPException(404, f"program {prog_id} tidak ada")
+        if prog["status"] not in ("dipilih", "berjalan", "melenceng"):
+            raise HTTPException(409, f"program {prog['status']} — hanya program terpilih yang disiapkan")
+        if not app.state.executor.start(prog_id):
+            raise HTTPException(409, "persiapan sedang berjalan")
+        return {"ok": True}
+
+    @app.put("/bridge/programs/{prog_id}/tasks/{task_id}")
+    async def program_task(prog_id: str, task_id: str, d: TaskDoneIn, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            await app.state.executor.set_task(prog_id, task_id, d.done, u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"tidak ada: {exc}") from exc
+        return {"ok": True}
+
+    @app.get("/bridge/materials/{prog_id}/{name}")
+    async def material_file(prog_id: str, name: str, dl: int = 0) -> FileResponse:
+        p = app.state.materials.file(prog_id, name)
+        if not p:
+            raise HTTPException(404, "materi tidak ada")
+        if dl:                                            # ⬇ buttons: save as file; otherwise shown inline
+            return FileResponse(p, media_type="image/png", filename=f"{prog_id}-{name}")
+        return FileResponse(p, media_type="image/png")
+
+    @app.post("/bridge/programs/{prog_id}/materials", status_code=202)
+    async def material_regen(prog_id: str, d: MaterialRegenIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        if not app.state.programs.get(prog_id):
+            raise HTTPException(404, f"program {prog_id} tidak ada")
+        asyncio.get_running_loop().create_task(app.state.materials.make(prog_id, fresh_picture=d.newPicture))
+        return {"ok": True}
+
+    @app.post("/bridge/programs/{prog_id}/posts/{channel}")
+    async def material_post(prog_id: str, channel: str, d: PostIn, u: User = Depends(require_bos)) -> dict[str, Any]:
+        if channel not in CHANNELS:
+            raise HTTPException(404, "kanal tidak dikenal")
+        prog = app.state.programs.get(prog_id)
+        post = ((prog or {}).get("materials") or {}).get("posts", {}).get(channel)
+        if not post:
+            raise HTTPException(404, "belum ada draf posting untuk kanal ini")
+        if d.action == "manual":
+            res = {"status": "manual", "detail": f"diposting manual oleh {u.name}"}
+        elif d.action == "reset":
+            res = {"status": "draf", "detail": None}
+        else:
+            key = CHANNELS[channel]["formats"][0][0]
+            img = app.state.materials.file(prog_id, f"{key}.png")
+            if not img:
+                raise HTTPException(409, "gambar belum dibuat")
+            res = await app.state.pipeline.publisher.post_material(channel, d.caption or post["caption"], img.read_bytes())
+            if res["status"] == "skipped":
+                raise HTTPException(409, res["detail"])
+        mat = await app.state.materials.mark_post(prog_id, channel, res)
+        await app.state.bus.emit({"type": "log", "tone": "ok" if res["status"] in ("terposting", "manual") else "info",
+                                  "text": f"siaran  {prog['title']} · {channel}: {res['status']}"})
+        return mat
 
     @app.put("/bridge/standards/sick")
     async def sick_standard_put(d: SickStandardIn, _: User = Depends(require_bos)) -> dict[str, Any]:

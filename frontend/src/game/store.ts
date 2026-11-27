@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AnalystState, CompetitorState, GoogleState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
+import type { GoogleProgress, AnalystState, CompetitorState, GoogleState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
@@ -28,6 +28,15 @@ function makeAgents(): Agent[] {
     state: 'idle', currentCampaignId: null, log: [],
     pos: { ...s.home }, path: [], facing: 'down',
   }))
+}
+
+/** What an agent says while a long job runs (bubble over its head). */
+const TOOL_SPEECH: Record<string, string> = {
+  shelve_archive: 'Merapikan data ke rak arsip…', analyst_scan: 'Menganalisis seluruh data resto…',
+  'hermes:ocr': 'Membaca gambar / dokumen (OCR)…', 'hermes:pustakawan': 'Mengenali isi sheet baru…',
+  gsheet_sync: 'Menarik data Google Sheets…', parse_file: 'Membaca berkas…', style_learn: 'Mempelajari gaya desain…',
+  generate_asset: 'Membuat banner…', siapkan_program: 'Menyiapkan program…', company_method: 'Menghitung harga promo…',
+  program_plan: 'Menyusun rencana program…', 'hermes:web_search': 'Mencari info kompetitor…', sales_effective: 'Membaca penjualan…',
 }
 
 const now = () => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -75,7 +84,13 @@ export interface OfficeState {
   programs: ProgramsState | null
   competitors: CompetitorState | null
   google: GoogleState | null
-  googleProgress: { progress: number; total: number } | null
+  googleProgress: GoogleProgress | null
+  /** Analis dialog: which section is open (set from anywhere, e.g. after picking a program) */
+  analisTab: 'ringkasan' | 'masalah' | 'program' | 'atur'
+  /** last program folder hand-over between two agents (the choreography walks it) */
+  handoff: { from: string; to: string; at: number } | null
+  /** an agent asked the archive for data (Data brings it, or the agent walks there) */
+  archiveFetch: { agentId: string; what: string; at: number } | null
   research: Record<string, string>      // region -> current step of a running research cycle
   chats: Record<string, ChatLine[]>
   pipelineOpen: boolean
@@ -164,6 +179,9 @@ export const useOffice = create<OfficeState>((set, get) => ({
   competitors: null,
   google: null,
   googleProgress: null,
+  analisTab: 'ringkasan',
+  handoff: null,
+  archiveFetch: null,
   research: {},
   chats: {},
   pipelineOpen: false,
@@ -235,6 +253,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
           programs: e.programs ?? st.programs,
           competitors: e.competitors ?? st.competitors,
           google: e.google ?? st.google,
+          googleProgress: e.google ? (e.google.running ? e.google.progress ?? null : null) : st.googleProgress,
           research: e.research ? Object.fromEntries(e.research.running.map(r => [r.region, r.step])) : st.research,
           agents: st.agents.map(a => {
             const live = e.agents[a.id]
@@ -276,12 +295,39 @@ export const useOffice = create<OfficeState>((set, get) => ({
         break
       case 'google.sync': {
         const g = get().google
+        const wasRunning = !!g?.running
         set({ google: e.state ?? (g ? { ...g, running: e.running } : g),
-          googleProgress: e.running && e.total ? { progress: e.progress ?? 0, total: e.total } : e.running ? get().googleProgress : null })
+          googleProgress: e.running ? e.progress ?? get().googleProgress : null })
+        const a = e.state?.last
+        if (!e.running && wasRunning && a) {
+          get().addQuest(a.error ? { text: `Tarikan Google Sheets gagal: ${a.error}`, kind: 'warn', roomId: 1 }
+            : { text: `Tarikan Google Sheets selesai${a.analysis ? ` — Analis menemukan ${a.analysis.problems} masalah & ${a.analysis.programs} usulan program` : ''}`, kind: 'success', roomId: 1 })
+        }
         break
       }
       case 'programs.updated':
         set({ programs: e.programs })
+        break
+      case 'program.execution': {
+        const st = get().programs
+        if (st) set({ programs: { ...st, programs: st.programs.map(p => p.id === e.programId ? { ...p, execution: e.execution } : p) } })
+        const p = st?.programs.find(x => x.id === e.programId)
+        if (e.execution.status === 'siap' && p?.execution?.status === 'menyiapkan') {
+          s.addQuest({ text: `Program siap dijalankan: ${p?.title ?? e.programId} — kirim pesan ke tim & centang tugasnya`, kind: 'task' })
+        }
+        break
+      }
+      case 'program.materials': {
+        const st = get().programs
+        if (st) set({ programs: { ...st, programs: st.programs.map(p => p.id === e.programId ? { ...p, materials: e.materials } : p) } })
+        break
+      }
+      case 'archive.fetch':
+        set({ archiveFetch: { agentId: e.agentId, what: e.what, at: Date.now() } })
+        s.addTerminal(`arsip  ${e.agentId} meminta ${e.what}`, 'info')
+        break
+      case 'agent.handoff':
+        set({ handoff: { from: e.from, to: e.to, at: Date.now() } })
         break
       case 'problems.updated': {
         const before = new Set((s.analyst?.problems ?? []).filter(p => p.status === 'aktif').map(p => p.id))
@@ -339,7 +385,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
         s.patchAgent(e.agentId, {
           state: e.state, currentCampaignId: e.campaignId, tool: e.tool,
           ...(e.state === 'idle' ? { speech: undefined } : {}),
-          ...(e.tool === 'shelve_archive' ? { speech: 'Merapikan data ke rak arsip…' } : {}),
+          ...(e.tool && TOOL_SPEECH[e.tool] && e.state !== 'idle' ? { speech: TOOL_SPEECH[e.tool] } : {}),
           ...(e.tool && e.tool !== prev?.tool ? { log: [...(prev?.log ?? []), `${e.tool} · ${e.campaignId ?? ''}`].slice(-20) } : {}),
         })
         break
