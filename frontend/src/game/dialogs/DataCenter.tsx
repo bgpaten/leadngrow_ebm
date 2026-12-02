@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
-import type { GoogleProgress, GoogleState, HppNeed, Objective, RegionReadiness, ScheduleType, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
+import type { GoogleProgress, GoogleState, HppNeed, RegionReadiness, SheetClassification, ShelfInfo, ShelfPage, SourceRecord } from '../types'
 import { cn } from '@/lib/utils'
 import { DataNeedsTable } from './ProblemsPanel'
 
 /**
- * PRD §4.1 — Pusat Pengelolaan Data & API (opened from the Arsip Data room).
- * TAB 1 Integrasi API & Webhook · TAB 2 Upload Berkas Multi-Format · TAB 3 Data Stream Log · TAB 4 Rak Arsip (M6a-2) · TAB 5 Kecukupan data per wilayah + Permintaan Data (M6a-3).
+ * Pusat Data (Ruang Arsip). Three things only: where data comes from (Google Sheets + uploads), what is in the
+ * archive, and whether each region has enough data. The old API-endpoint form, the stream log and the
+ * "campaign from stock" shortcut (pre-M8 lane) are gone from the screen.
  */
 
 const ACCEPT = '.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.docx,.txt'
@@ -17,28 +18,27 @@ const LED: Record<SourceRecord['status'], string> = {
   queued: 'amber', parsing: 'amber', paused: 'amber', cancelled: 'red', duplicate: 'amber', design_ref: 'green',
 }
 const STATUS_LABEL: Record<SourceRecord['status'], string> = {
-  connected: 'Aktif', parsed: 'Terparsing', committed: 'Terkirim ke Tahap 1', untested: 'Belum diuji',
+  connected: 'Aktif', parsed: 'Sudah dirapikan', committed: 'Terkirim', untested: 'Belum diuji',
   needs_ocr: 'Perlu OCR', extracting: 'OCR berjalan…', error: 'Gagal',
-  queued: 'Antre parsing', parsing: 'Parsing…', paused: 'Dijeda', cancelled: 'Dibatalkan', duplicate: 'Duplikat', design_ref: 'Referensi desain',
+  queued: 'Antre', parsing: 'Sedang dibaca…', paused: 'Dijeda', cancelled: 'Dibatalkan', duplicate: 'Duplikat', design_ref: 'Referensi desain',
 }
 
 type DcTab = 'api' | 'file' | 'log' | 'rak' | 'ready'
 export function DataCenterDialog({ initialTab }: { initialTab: DcTab }) {
-  const [tab, setTab] = useState<DcTab>(initialTab)
+  const [tab, setTab] = useState<'sumber' | 'api' | 'rak' | 'ready'>(initialTab === 'rak' ? 'rak' : initialTab === 'ready' ? 'ready' : 'sumber')
   return (
     <div className="dialog-body">
-      <h2 className="dialog-title"><span>🗄️</span> PUSAT DATA & API · Tahap 1</h2>
+      <h2 className="dialog-title">Pusat Data</h2>
+      <p className="dialog-lead">Masukkan data perusahaan di sini. Agent Data merapikannya ke arsip dan menandai sinyal; sisanya dikerjakan tim.</p>
       <div className="pixel-tabs">
-        <button className={cn(tab === 'api' && 'active')} onClick={() => setTab('api')}>1 · Integrasi API</button>
-        <button className={cn(tab === 'file' && 'active')} onClick={() => setTab('file')}>2 · Upload Berkas</button>
-        <button className={cn(tab === 'log' && 'active')} onClick={() => setTab('log')}>3 · Data Stream Log</button>
-        <button className={cn(tab === 'rak' && 'active')} onClick={() => setTab('rak')}>4 · Rak Arsip</button>
+        <button className={cn(tab === 'sumber' && 'active')} onClick={() => setTab('sumber')}>Google Sheets & berkas</button>
+        <button className={cn(tab === 'api' && 'active')} onClick={() => setTab('api')}>API</button>
+        <button className={cn(tab === 'rak' && 'active')} onClick={() => setTab('rak')}>Isi arsip</button>
         <ReadyTabButton active={tab === 'ready'} onClick={() => setTab('ready')} />
       </div>
       {OFFICE_MODE === 'mock' && <p className="mock-note">Mode mock: hasil koneksi & parsing adalah contoh. Jalankan bridge untuk data sungguhan.</p>}
+      {tab === 'sumber' && <><GooglePanel /><h4 className="section-title">Unggah berkas</h4><UploadTab /></>}
       {tab === 'api' && <ApiTab />}
-      {tab === 'file' && <UploadTab />}
-      {tab === 'log' && <StreamLog />}
       {tab === 'rak' && <ShelvesTab />}
       {tab === 'ready' && <ReadinessTab />}
     </div>
@@ -87,6 +87,7 @@ function GoogleResult({ last }: { last: NonNullable<GoogleState['last']> }) {
         Tarikan terakhir: {fmtTime(last.at)} ({last.reason}){last.rekap?.title ? ` · ${last.rekap.title}` : ''}
         {last.error ? ` · gagal: ${last.error}` : ` · ${last.read} file resto dibaca ulang, ${last.skipped} tidak berubah (sudah ada di arsip), ${last.failed} gagal${last.seconds ? ` · ${Math.round(last.seconds)} dtk` : ''}`}
       </small>
+      <details><summary className="muted">Rincian tarikan</summary>
       {last.dashboards && last.dashboards.length > 0 && (
         <small className="muted">Dashboard: {last.dashboards.map(d => `${d.title.replace(/ 20\d\d.*$/, '')} — ${d.error ? 'gagal' : d.skipped ? 'dilewati' : d.read ? `${d.read} tab baru` : 'tidak berubah'}`).join(' · ')}</small>
       )}
@@ -94,13 +95,14 @@ function GoogleResult({ last }: { last: NonNullable<GoogleState['last']> }) {
         <small>Isi arsip dari Google Sheets: <b>{num(last.archive.files)} file resto</b>
           {Object.entries(last.archive.rows).filter(([, v]) => v > 0).map(([k, v]) => ` · ${ROW_LABEL[k] ?? k} ${num(v)}`).join('')}</small>
       )}
+      </details>
       {a && (
         <div className="gs-analysis">
           <b>Hasil Analis:</b>
           {a.health && <span> {a.health.total} resto dinilai — <b className="text-red-400">{a.health.tidak} tidak sehat</b>, {a.health.kurang} kurang sehat, {a.health.sehat} sehat.</span>}
-          <span> {num(a.problems)} masalah aktif ({a.byKind.map(k => `${k.label.toLowerCase()} ${k.count}`).join(', ')}) · {num(a.programs)} usulan program menunggu dipilih Bos.</span>
-          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy', view: 'problems' })}>Lihat masalah →</button>
-          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy', view: 'plan' })}>Pilih program →</button>
+          <span> {num(a.problems)} sinyal aktif ({a.byKind.map(k => `${k.label.toLowerCase()} ${k.count}`).join(', ')}) — tim menyusun laporan per wilayah.</span>
+          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy' })}>Lihat kerja tim →</button>
+          <button className="pixel-btn small" onClick={() => setDialog({ kind: 'region-report' })}>Baki Bos →</button>
         </div>
       )}
     </div>
@@ -119,15 +121,14 @@ function GooglePanel() {
   if (!g) return null
   const last = g.last
   return (
-    <div className="google-panel">
+    <div className="google-panel card">
       <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
-        <b>Google Sheets (hanya baca)</b>
+        <h4 style={{ margin: 0 }}>Google Sheets</h4>
         <span className={cn('led', g.auth.connected ? 'green' : 'amber')} />
         <small className="muted">{g.auth.connected ? `terhubung sebagai ${g.auth.email ?? 'akun Google'}` : g.auth.configured ? 'belum login' : 'OAuth client belum diisi'}</small>
         {g.auth.connected && isBos && <button className="pixel-btn small push-right" disabled={busy} onClick={() => run(officeClient.googleDisconnect)}>Putuskan</button>}
       </div>
-      <p className="muted">Rekap & file PnL simulasi tiap resto ditarik berkala langsung dari Google Sheets — izin yang diminta hanya
-        <b> membaca spreadsheet</b> (Google menolak setiap perubahan). File resto dibaca ulang bila tanggal update-nya di rekap berubah.</p>
+      <p className="muted">Rekap dan file PnL tiap resto ditarik otomatis. Izinnya hanya <b>membaca</b>; file resto dibaca ulang bila berubah.</p>
       {!g.auth.configured && isBos && (
         <div className="form-grid">
           <input className="pixel-input" placeholder="Client ID (….apps.googleusercontent.com)" value={client.id} onChange={e => setClient({ ...client, id: e.target.value })} />
@@ -186,7 +187,7 @@ function ApiTab() {
 
   return (
     <div>
-      <GooglePanel />
+      <p className="muted">Sambungkan sistem lain (POS, WMS, CRM) lewat API. Data yang masuk dirapikan Agent Data ke arsip seperti berkas biasa.</p>
       <div className="form-grid">
         <input className="pixel-input" placeholder="Nama koneksi (mis. WMS Cabang)" value={form.name} onChange={set('name')} />
         <input className="pixel-input" placeholder="https://api.contoh.com/v1/stok" value={form.url} onChange={set('url')} />
@@ -199,11 +200,11 @@ function ApiTab() {
         <select className="pixel-input" value={form.polling} onChange={set('polling')}>
           <option value="hourly">Polling per jam</option><option value="daily">Harian</option><option value="realtime">Realtime (webhook)</option>
         </select>
-        <button className="pixel-btn primary" onClick={add} disabled={!isBos || !form.name.trim() || !form.url.trim() || busy === 'add'} title={!isBos ? 'Hanya Bos yang mengelola kredensial API' : ''}>＋ Tambah Endpoint</button>
+        <button className="pixel-btn primary" onClick={add} disabled={!isBos || !form.name.trim() || !form.url.trim() || busy === 'add'} title={!isBos ? 'Hanya Bos yang mengelola kredensial API' : ''}>Tambah sambungan</button>
       </div>
       {error && <p className="text-red-400">⚠ {error}</p>}
       <div className="led-list">
-        {sources.length === 0 && <p className="muted">Belum ada endpoint. Tambahkan WMS/POS/CRM di atas, lalu "Test & Ingest".</p>}
+        {sources.length === 0 && <p className="empty-note">Belum ada sambungan API. Isi formulir di atas, lalu tekan "Uji & tarik data".</p>}
         {sources.map(s => (
           <div key={s.id} className="led-row wrap">
             <span className={cn('led', LED[s.status])} />
@@ -213,7 +214,7 @@ function ApiTab() {
               : s.status === 'error' ? `✕ ${s.lastError}` : STATUS_LABEL[s.status]}</span>
             <span className="row-actions">
               <button className="pixel-btn small" disabled={busy === s.id} onClick={() => run(() => officeClient.testApiSource(s.id), s.id)}>
-                {busy === s.id ? '⏳' : '▶ Test & Ingest'}</button>
+                {busy === s.id ? 'Menarik…' : 'Uji & tarik data'}</button>
               <button className="pixel-btn small" aria-label={`Hapus ${s.name}`} onClick={() => run(() => officeClient.deleteSource(s.id), s.id)}>✕</button>
             </span>
             {s.webhookSecret && (
@@ -224,7 +225,6 @@ function ApiTab() {
               <small className="muted full">Polling {s.polling === 'hourly' ? 'per jam' : 'harian'} aktif · berikutnya ±{fmtTime((s.lastSync ?? 0) + (s.polling === 'hourly' ? 3600 : 86400))} · setiap ingest dicek pemicu stok mengendap</small>
             )}
             {s.status === 'connected' && <MappingView s={s} />}
-            {s.status === 'connected' && <SendToStage1 s={s} />}
           </div>
         ))}
       </div>
@@ -270,10 +270,10 @@ function UploadTab() {
       <label className={cn('dropzone', over && 'over')}
         onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
         onDrop={e => { e.preventDefault(); setOver(false); const fs = Array.from(e.dataTransfer.files); if (fs.length) void handleMany(fs) }}>
-        {busy ? '⏳ Mengunggah… berkas berikutnya menyusul otomatis' : '📄 Klik atau drop berkas di sini (boleh banyak sekaligus) — atau langsung ke lantai kantor 3D'}
+        {busy ? 'Mengunggah… berkas berikutnya menyusul otomatis' : 'Klik atau seret berkas ke sini (boleh banyak sekaligus)'}
         <input type="file" accept={ACCEPT} multiple className="hidden" onChange={e => { const fs = Array.from(e.target.files ?? []); if (fs.length) void handleMany(fs); e.target.value = '' }} />
       </label>
-      <div className="format-hint">Tabel .csv .xlsx .xls .tsv .txt hingga 1 GB (diunggah bertahap, bisa dilanjutkan) · PDF / gambar / .docx maks 5 MB</div>
+      <div className="format-hint">Excel, CSV, TSV hingga 1 GB · PDF, gambar, Word maks 5 MB. Berkas juga bisa diseret langsung ke lantai kantor.</div>
       {uploads.map(u => (
         <div key={u.id} className="parse-card">
           <div className="flex items-center gap-2"><b>{u.name}</b>
@@ -322,14 +322,16 @@ function UploadTab() {
           {s.status === 'needs_ocr' && <OcrButton id={s.id} />}
           {/\.(png|jpe?g|webp)$/i.test(s.name) && (
             <div className="flex items-center gap-2">
-              <small className="muted">{s.designRole ? `🎨 Dipakai Desainer sebagai ${s.designRole === 'logo' ? 'logo' : 'contoh desain'}` : 'Gambar promo / desain? Jadikan referensi gaya untuk Desainer:'}</small>
-              {!s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, 'contoh').catch(e => setError((e as Error).message))}>🎨 Contoh desain</button>}
-              {!s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, 'logo').catch(e => setError((e as Error).message))}>Logo</button>}
-              {s.designRole && <button className="pixel-btn small" onClick={() => officeClient.setDesignRole(s.id, null).catch(e => setError((e as Error).message))}>Batal</button>}
+              <small className="muted">{s.designRole
+                ? `🎨 Dipakai Desainer sebagai ${s.designRole === 'logo' ? 'logo' : 'contoh desain'} (gaya + potongan logo/produk)`
+                : '🎨 Tidak dipakai Desainer'}
+                {' · '}<em>{s.designRoleBy === 'bos' ? 'dipilih Bos' : 'dipilih otomatis — boleh diubah'}</em></small>
+              <select className="pixel-input small push-right" value={s.designRole ?? ''} aria-label="Peran gambar untuk Desainer"
+                onChange={e => officeClient.setDesignRole(s.id, (e.target.value || null) as 'contoh' | 'logo' | null).catch(err => setError((err as Error).message))}>
+                <option value="contoh">Contoh desain</option><option value="logo">Logo</option><option value="">Bukan desain</option>
+              </select>
             </div>
           )}
-          {!(s.big && s.schemaAccuracy == null) && !['queued', 'parsing', 'paused', 'cancelled', 'duplicate', 'error'].includes(s.status)
-            && !(s.classification ?? []).some(c => Object.keys(c.shelves).length > 0) && !s.designRole && (s.itemCount ?? 0) > 0 && <SendToStage1 s={s} />}
         </div>
       ))}
     </div>
@@ -373,7 +375,7 @@ function ClassificationView({ s }: { s: SourceRecord }) {
 /* --------------------------------------------------- Kecukupan data (M6a-3) */
 function ReadyTabButton({ active, onClick }: { active: boolean; onClick: () => void }) {
   const open = useOffice(s => (s.readiness?.requests ?? []).filter(r => r.status === 'open').length)
-  return <button className={cn(active && 'active')} onClick={onClick}>5 · Kecukupan{open ? ` (${open})` : ''}</button>
+  return <button className={cn(active && 'active')} onClick={onClick}>Kecukupan data{open ? ` (${open})` : ''}</button>
 }
 
 const fmtDay = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
@@ -398,7 +400,7 @@ function HppNeeds({ regions }: { regions: RegionReadiness[] }) {
     <>
       <h4 className="section-title">Kebutuhan HPP &amp; harga ({total} menu)</h4>
       <p className="muted">Menu yang terjual tetapi belum punya HPP &amp; harga dengan nama yang sama di wilayahnya. Finance (M6c) butuh
-        data ini. Unduh daftarnya, isi kolom <b>HPP</b> dan <b>Harga Resto Inc PB1</b>, lalu unggah kembali di tab Upload Berkas —
+        data ini. Unduh daftarnya, isi kolom <b>HPP</b> dan <b>Harga Resto Inc PB1</b>, lalu unggah kembali di tab Sumber data —
         baris yang terisi langsung masuk rak harga &amp; HPP. Kolom <i>Kandidat</i> hanya saran nama mirip di sheet COGS
         (mis. varian Hot/Level), tidak dipakai otomatis.</p>
       <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
@@ -421,23 +423,12 @@ function HppNeeds({ regions }: { regions: RegionReadiness[] }) {
   )
 }
 
-function PlanLink({ region }: { region: string }) {
-  const plan = useOffice(s => s.plans.find(p => p.region === region))
-  const step = useOffice(s => s.research[region])
-  const setDialog = useOffice(s => s.setDialog)
-  return (
-    <button className="pixel-btn small" onClick={() => setDialog({ kind: 'strategy' })}>
-      {step ? `⏳ Riset: ${step}` : plan ? `📋 Rencana Program · ${plan.campaigns.length} kampanye →` : '📋 Papan Strategi →'}
-    </button>
-  )
-}
-
 function RegionCard({ r }: { r: RegionReadiness }) {
   return (
     <div className={cn('ready-card', r.ready && 'ok')}>
       <header>
         <b>{r.region}</b>
-        <span className={cn('badge', r.ready ? 'badge-success' : 'badge-warning')}>{r.ready ? `Siap · horizon ${r.horizonMonths} bln` : 'Belum cukup'}</span>
+        <span className={cn('badge', r.ready ? 'badge-success' : 'badge-warning')}>{r.ready ? 'Data cukup' : 'Data belum cukup'}</span>
       </header>
       {r.checks.map(c => (
         <div key={c.key} className={cn('ready-check', !c.blocking && 'soft')}>
@@ -446,8 +437,7 @@ function RegionCard({ r }: { r: RegionReadiness }) {
           <span className="det">{c.detail}</span>
         </div>
       ))}
-      {!r.ready && r.salesDays > 0 && <Progress done={r.salesDays} total={90} label={`${r.salesDays} / 90 hari penjualan`} />}
-      {r.ready && <PlanLink region={r.region} />}
+      {r.salesDays > 0 && <Progress done={Math.min(r.salesDays, 365)} total={365} label={`${r.salesDays} hari riwayat penjualan (target 12 bulan)`} />}
       {r.targetPct != null && <small className="muted">Target promo {r.targetPct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}% · pembagi {r.daysDivisor ?? '—'} hari</small>}
     </div>
   )
@@ -472,8 +462,8 @@ function ReadinessTab() {
   return (
     <div className="tab-pane">
       <div className="flex items-center gap-2">
-        <p className="muted" style={{ margin: 0 }}>Siklus riset per wilayah mulai otomatis bila data master lengkap <b>dan</b> penjualan ≥ 3 bulan
-          ({rd.minDays} hari). Upload tidak lagi langsung membuat kampanye.</p>
+        <p className="muted" style={{ margin: 0 }}>Makin lengkap datanya, makin tepat program dan rencana tahunannya. Riwayat penjualan 12 bulan
+          membuat rencana setahun penuh; yang masih kurang muncul sebagai permintaan data.</p>
         <button className="pixel-btn small push-right" disabled={busy} onClick={() => run(officeClient.refreshReadiness)}>↻ Cek ulang</button>
       </div>
       <small className="muted">Dievaluasi {fmtTime(rd.evaluatedAt)} · penjualan di arsip: {fmtDay(rd.salesFrom)} – {fmtDay(rd.salesTo)}</small>
@@ -579,8 +569,7 @@ function ShelvesTab() {
   const cols = (page?.columns ?? []).filter(c => !HIDDEN_COLS.has(c))
   return (
     <div className="tab-pane">
-      <p className="muted">Setiap berkas dikenali per sheet lalu dirapikan ke rak berlabel, lengkap dengan asal (sheet · baris).
-        Sheet yang belum dikenali tidak ditebak — dilaporkan di kartu berkas.</p>
+      <p className="muted">Isi arsip per rak. Klik satu rak untuk melihat isinya; setiap baris menyebut asalnya (sheet · baris).</p>
       {error && <p className="text-red-400">⚠ {error}</p>}
       {groups.map(g => (
         <div key={g} className="shelf-group">
@@ -686,66 +675,6 @@ function MappingView({ s }: { s: SourceRecord }) {
         <span key={k} className={cn('map-chip', s.mapping?.[k] ? 'ok' : s.missing?.includes(k) ? 'bad' : '')}>
           {label}: {s.mapping?.[k] ?? '—'}
         </span>
-      ))}
-    </div>
-  )
-}
-
-/** "Proses & Kirim ke Stage 1 (Backlog Data)" — the data-inflow trigger. */
-function SendToStage1({ s }: { s: SourceRecord }) {
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState(s.name.replace(/\.[a-z0-9]+$/i, ''))
-  const [objective, setObjective] = useState<Objective>('reactivation')
-  const [scheduleType, setScheduleType] = useState<ScheduleType>('incidental')
-  const [discount, setDiscount] = useState(25)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  if (s.status === 'committed') return <p className="ok-note">✓ Terkirim ke Tahap 1 {s.campaignId ? `· ${s.campaignId}` : ''}</p>
-  const blocked = s.kind === 'table' && !s.itemCount
-  if (!open) return (
-    <button className="pixel-btn primary small" disabled={blocked}
-      title={blocked ? 'Kolom stok/HPP tidak ditemukan' : 'Buat kampanye cuci gudang langsung dari daftar stok di berkas ini (jalur lama, tanpa Analis)'}
-      onClick={() => setOpen(true)}>🚀 Buat kampanye dari stok ini</button>
-  )
-  const send = async () => {
-    setBusy(true); setError('')
-    try { await officeClient.commitSource(s.id, { title, objective, scheduleType, discountPct: discount }); setOpen(false) }
-    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-  return (
-    <div className="commit-form">
-      <input className="pixel-input" value={title} onChange={e => setTitle(e.target.value)} placeholder="Nama kampanye" />
-      <select className="pixel-input" value={objective} onChange={e => setObjective(e.target.value as Objective)}>
-        <option value="reactivation">🔄 Reaktivasi</option><option value="acquisition">🎯 Akuisisi</option><option value="bonding">🤝 Bonding</option>
-      </select>
-      <select className="pixel-input" value={scheduleType} onChange={e => setScheduleType(e.target.value as ScheduleType)}>
-        <option value="incidental">Insidental</option><option value="annual">Tahunan</option>
-      </select>
-      <label className="slider-label">Diskon usulan <b className={cn(discount > 30 && 'text-red-400')}>{discount}%</b>
-        <input className="pixel-range" type="range" min={0} max={50} value={discount} onChange={e => setDiscount(+e.target.value)} /></label>
-      {s.kind !== 'table' && s.type === 'file' && <small className="muted">Berkas ini belum diekstrak (OCR di M4) — kalkulasi memakai inventori sampel dan ditandai di kartu approval.</small>}
-      <div className="flex gap-2">
-        <button className="pixel-btn primary small" disabled={busy || !title.trim()} onClick={send}>{busy ? '⏳' : 'Kirim'}</button>
-        <button className="pixel-btn small" onClick={() => setOpen(false)}>Batal</button>
-      </div>
-      {error && <p className="text-red-400">⚠ {error}</p>}
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------ Stream log */
-function StreamLog() {
-  const sources = useOffice(s => s.sources.slice().sort((a, b) => (b.lastSync ?? b.createdAt) - (a.lastSync ?? a.createdAt)))
-  return (
-    <div className="led-list">
-      {sources.length === 0 && <p className="muted">Belum ada aliran data.</p>}
-      {sources.map(s => (
-        <div key={s.id} className="led-row">
-          <span className={cn('led', LED[s.status])} />
-          <b>{s.type === 'api' ? '🔌' : '📄'} {s.name}</b>
-          <span className="muted">{STATUS_LABEL[s.status]}{s.rows ? ` · ${s.rows} baris` : ''}</span>
-          <span className="muted">{fmtTime(s.lastSync ?? s.createdAt)} · oleh {s.uploadedBy}</span>
-        </div>
       ))}
     </div>
   )

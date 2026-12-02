@@ -107,7 +107,7 @@ class Tracker:
             from .shelves import LAST_DATE
             data_to = conn.execute(LAST_DATE).fetchone()[0]
             res: dict[str, Any] = {"dataTo": data_to, "dataDays": 0, "final": False, "achieved": False}
-            if pk in ("omset_turun", "online_turun", "produk_lemah", "produk_baru", "ancaman_kompetitor"):
+            if pk in ("omset_turun", "online_turun", "produk_lemah", "produk_baru", "ancaman_kompetitor", "peluang_momen", "usulan_chat"):
                 outlets = self._outlets(scope, prog.get("region"))
                 hi = min(end, data_to) if data_to else end
                 if not data_to or data_to < start:

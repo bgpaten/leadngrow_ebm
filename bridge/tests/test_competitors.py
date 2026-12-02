@@ -28,7 +28,7 @@ class FakeHermes:
     def __init__(self):
         self.prompts: list[str] = []
 
-    async def run(self, prompt, instructions="", on_event=None, session_id=None):
+    async def run(self, prompt, instructions="", on_event=None, session_id=None, agent=None):
         self.prompts.append(prompt)
         return "```json\n" + json.dumps({
             "competitors": [{"name": "Ayam Lokal Padang", "local": True, "cities": ["Padang"]}, {"name": "KFC", "local": False}],

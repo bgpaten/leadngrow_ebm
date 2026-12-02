@@ -218,6 +218,22 @@ def data_uri(path: Path, max_px: int = 1080) -> str | None:
     return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
 
 
+def _clear_plain_background(im: Any, tol: int = 28) -> Any:
+    """Logo / product on a plain backdrop: make that backdrop transparent (corner colour, flood from the edges)."""
+    if Image is None:
+        return im
+    from PIL import ImageDraw
+    w, h = im.size
+    corners = [im.getpixel((0, 0)), im.getpixel((w - 1, 0)), im.getpixel((0, h - 1)), im.getpixel((w - 1, h - 1))]
+    ref = corners[0]
+    if any(max(abs(c[i] - ref[i]) for i in range(3)) > tol for c in corners):
+        return im                                         # busy background: keep the rectangle
+    out = im.copy()
+    for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        ImageDraw.floodfill(out, xy, (0, 0, 0, 0), thresh=tol)
+    return out
+
+
 class Design:
     def __init__(self, store: Store, hermes: Hermes, emit: Emit, research: Any, files_dir: Path, settings: Any = None,
                  pipeline: Any = None):
@@ -230,6 +246,161 @@ class Design:
         self.pipeline = pipeline
         self._lock = asyncio.Lock()
         self.tasks: set[asyncio.Task] = set()
+        self.vision: Any = None         # bridge/vision.py — reads the example images (style + asset cut-outs)
+        self._dirty = False
+        self._refresh: asyncio.Task | None = None
+
+    # -------------------------------------------------- automatic refresh
+    # Every picture comes in through Pusat Data. A new / re-tagged / deleted picture asks for one refresh; several
+    # uploads in a row fold into a single re-learn (style + asset cut-outs) that runs in the background.
+    def request_refresh(self, delay: float = 2.0) -> None:
+        self._dirty = True
+        if self._refresh and not self._refresh.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._refresh = loop.create_task(self._refresh_loop(delay))
+        self.tasks.add(self._refresh)
+        self._refresh.add_done_callback(self.tasks.discard)
+
+    async def _refresh_loop(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        while self._dirty:
+            self._dirty = False
+            try:
+                await self.refs_changed()
+            except Exception as exc:  # noqa: BLE001 — keep the office running; say what went wrong
+                log.warning("design refresh: %s", exc)
+                await self.emit({"type": "log", "tone": "err", "text": f"desain  gagal mempelajari contoh: {exc}"})
+
+    def auto_tag(self) -> int:
+        """Pictures in Pusat Data nobody has tagged yet become design references ('logo' when the name says so, else
+        'contoh'). A choice the Bos made (designRoleBy='bos') is never overwritten."""
+        n = 0
+        for s in self.store.list_sources():
+            if s.get("designRole") or s.get("designRoleBy") or Path(s.get("path") or "").suffix.lower() not in IMAGE_EXT:
+                continue
+            s["designRole"] = "logo" if "logo" in str(s.get("name", "")).lower() else "contoh"
+            s["designRoleBy"] = "auto"
+            self.store.save_source(s)
+            n += 1
+        return n
+
+    def stale(self) -> bool:
+        """The learned style / asset library does not cover the current references yet."""
+        refs = self.refs()
+        if not refs:
+            return False
+        st = self.style()
+        learned = {r.get("id") for r in st.get("refs") or []}
+        cut = {a.get("from") for a in self.store.get_setting("designAssets") or []}
+        return not st.get("ok") or learned != {r["id"] for r in refs} or any(r["id"] not in cut for r in refs)
+
+    def startup(self) -> None:
+        """Catch up after a restart: tag untagged pictures and re-learn when the style is behind the archive."""
+        if self.auto_tag() or self.stale():
+            self.request_refresh(delay=5.0)
+
+    # ------------------------------------------------------------- assets
+    # From every example design the Desainer cuts out what can be reused — the logo, product photos, people/props —
+    # and keeps them in a small library. New materials use the company's own product photos and logo instead of an
+    # empty layout when no AI picture is available.
+    ASSET_TYPES = {"logo": "Logo", "produk": "Foto produk", "maskot": "Maskot / orang", "elemen": "Elemen grafis"}
+
+    def assets(self) -> list[dict[str, Any]]:
+        return [a for a in self.store.get_setting("designAssets") or [] if (self.dir / "assets" / a["file"]).exists()]
+
+    def asset_file(self, name: str) -> Path | None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", name):
+            return None
+        p = self.dir / "assets" / name
+        return p if p.exists() else None
+
+    def edit_asset(self, aid: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
+        cur = self.store.get_setting("designAssets") or []
+        a = next((x for x in cur if x["id"] == aid), None)
+        if not a:
+            raise KeyError(aid)
+        if patch.get("delete"):
+            cur.remove(a)
+            (self.dir / "assets" / a["file"]).unlink(missing_ok=True)
+        else:
+            if patch.get("type"):
+                if patch["type"] not in self.ASSET_TYPES:
+                    raise ValueError("jenis aset tidak dikenal")
+                a["type"] = patch["type"]
+            if patch.get("label") is not None:
+                a["label"] = str(patch["label"])[:80]
+        self.store.set_setting("designAssets", cur)
+        return self.assets()
+
+    def pick(self, kind: str, words: str = "") -> dict[str, Any] | None:
+        """The asset of this kind that best matches the words (program title / products), else the first one."""
+        pool = [a for a in self.assets() if a["type"] == kind]
+        if not pool:
+            return None
+        low = words.lower()
+        return max(pool, key=lambda a: sum(1 for w in re.findall(r"[a-z]{4,}", a.get("label", "").lower()) if w in low))
+
+    async def extract_assets(self, ref: dict[str, Any], force: bool = False) -> list[dict[str, Any]]:
+        """Cut the reusable parts out of one example design (vision model gives the boxes, Pillow cuts)."""
+        cur = [a for a in self.store.get_setting("designAssets") or [] if force is False or a.get("from") != ref["id"]]
+        if not force and any(a.get("from") == ref["id"] for a in cur):
+            return []
+        if ref["designRole"] == "logo":                     # a logo file is the logo
+            boxes = [{"type": "logo", "label": Path(ref["name"]).stem, "box": [0, 0, 1, 1]}]
+        elif self.vision is not None and self.vision.enabled:
+            prompt = ("Ini contoh desain promosi restoran. Temukan bagian yang bisa dipakai ulang di desain lain: logo merek, "
+                      "foto produk makanan/minuman (tiap produk terpisah bila bisa), maskot/orang, elemen grafis khas. "
+                      "JANGAN masukkan blok teks atau harga. Balas HANYA JSON: {\"elements\": [{\"type\": \"logo|produk|maskot|elemen\", "
+                      "\"label\": \"nama singkat, mis. nama menu\", \"box\": [x0, y0, x1, y1]}]} dengan koordinat 0-1 relatif "
+                      "terhadap lebar/tinggi gambar (kiri-atas = 0,0). Maksimal 8 elemen, kotak pas di sekeliling objek.")
+            try:
+                data = await self.vision.ask_json(ref["path"], prompt)
+            except Exception as exc:  # noqa: BLE001
+                await self.emit({"type": "log", "tone": "warn", "text": f"desain  aset {ref['name']} gagal dibaca: {exc}"})
+                return []
+            boxes = [e for e in data.get("elements") or [] if isinstance(e, dict) and e.get("type") in self.ASSET_TYPES]
+        else:
+            return []
+        made = await asyncio.to_thread(self._cut, ref, boxes[:8])
+        self.store.set_setting("designAssets", cur + made)
+        await self.emit({"type": "design.updated", "style": self.style()})
+        if made:
+            await self.emit({"type": "log", "tone": "ok", "text": f"desain  {len(made)} aset dipotong dari {ref['name']}: "
+                                                               + ", ".join(f"{a['type']} {a['label']}" for a in made[:5])})
+        return made
+
+    def _cut(self, ref: dict[str, Any], boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if Image is None:
+            return []
+        out_dir = self.dir / "assets"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        made = []
+        with Image.open(ref["path"]) as src:
+            im = src.convert("RGBA")
+        W, H = im.size
+        for i, e in enumerate(boxes):
+            try:
+                x0, y0, x1, y1 = (float(v) for v in e["box"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if max(x0, y0, x1, y1) > 1.5:                     # the model answered in pixels
+                x0, x1, y0, y1 = x0 / W, x1 / W, y0 / H, y1 / H
+            x0, x1 = sorted((max(0.0, min(1.0, x0)), max(0.0, min(1.0, x1))))
+            y0, y1 = sorted((max(0.0, min(1.0, y0)), max(0.0, min(1.0, y1))))
+            if (x1 - x0) * W < 24 or (y1 - y0) * H < 24:
+                continue
+            crop = im.crop((int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H)))
+            crop = _clear_plain_background(crop) if e["type"] in ("logo", "elemen", "produk") else crop
+            name = f"{re.sub(r'[^A-Za-z0-9]', '', ref['id'])}-{i + 1}.png"
+            crop.save(out_dir / name)
+            made.append({"id": f"{ref['id']}-{i + 1}", "type": e["type"], "label": str(e.get("label") or e["type"])[:80],
+                         "file": name, "from": ref["id"], "fromName": ref["name"], "w": crop.size[0], "h": crop.size[1],
+                         "at": time.time()})
+        return made
 
     # ------------------------------------------------------------- references
     def refs(self) -> list[dict[str, Any]]:
@@ -253,20 +424,36 @@ class Design:
             raise ValueError(f"peran harus salah satu dari {sorted(ROLES)} atau kosong")
         if role and Path(src.get("path") or "").suffix.lower() not in IMAGE_EXT:
             raise ValueError("referensi desain harus gambar (PNG/JPG/WEBP)")
-        src["designRole"] = role
+        src["designRole"], src["designRoleBy"] = role, "bos"
         self.store.save_source(src)
         return src
 
     async def refs_changed(self) -> None:
-        """A reference was added/removed/re-tagged: re-learn the style, then refresh banners of open campaigns."""
+        """A reference was added/removed/re-tagged: re-learn the style, cut new assets, then refresh open campaigns."""
         await self.learn("refs changed")
-        for p in self.research.plans():
+        live = {r["id"] for r in self.refs()}
+        allx = self.store.get_setting("designAssets") or []
+        kept = [a for a in allx if a.get("from") in live]
+        if len(kept) != len(allx):
+            self.store.set_setting("designAssets", kept)       # a deleted / un-tagged picture takes its cut-outs along
+        todo = [r for r in self.refs() if not any(a.get("from") == r["id"] for a in kept)]
+        if todo and self.pipeline:
+            await self.pipeline._agent("desainer", "working", None, "asset_extract")   # cutting logo/products out
+        try:
+            for r in todo:
+                await self.extract_assets(r)
+        finally:
+            if todo and self.pipeline:
+                await self.pipeline._agent("desainer", "idle", None, None)
+        for p in (self.research.plans() if self.research else []):
             self.schedule(p["id"])
 
     # ------------------------------------------------------------------ style
     async def learn(self, reason: str = "") -> dict[str, Any]:
         refs = self.refs()
         examples = [r for r in refs if r["designRole"] == "contoh"]
+        # promo flyers / posters say more about the house style than a plain menu list: read those first
+        examples.sort(key=lambda r: not re.search(r"flyer|promo|poster|banner|feed", str(r.get("note") or r["name"]), re.I))
         if not examples:
             st = {"at": time.time(), "ok": False, "reason": "belum ada contoh desain perusahaan di arsip", "refs": []}
             self.store.set_setting("designStyle", st)
@@ -278,7 +465,10 @@ class Design:
             pal = await asyncio.to_thread(palette, [r["path"] for r in examples])
             look: dict[str, Any] = {}
             src = "palette"
-            if self.hermes.enabled:
+            if self.vision is not None and self.vision.enabled:
+                look = await self._look_vision(examples[0])
+                src = "palette + model vision" if look else src
+            elif self.hermes.enabled:
                 look = await self._vision(examples[:MAX_VISION])
                 src = "palette + hermes vision" if look else src
             st = {"at": time.time(), "ok": True, "source": src, "palette": pal,
@@ -296,6 +486,18 @@ class Design:
             + ", ".join(p["hex"] for p in pal[:4]))})
         return st
 
+    async def _look_vision(self, ref: dict[str, Any]) -> dict[str, Any]:
+        prompt = ("Kamu desainer grafis senior. Ini contoh desain promosi perusahaan F&B kami. Jangan mengarang hal yang tidak "
+                  'terlihat. Balas HANYA JSON: {"summary": "2 kalimat", "typography": "jenis huruf yang terlihat", '
+                  '"font_css": "font-family CSS terdekat yang umum", "layout": "komposisi", "motifs": "elemen grafis berulang", '
+                  '"tone": "nada pesan", "imagery": "gaya foto/ilustrasi makanan"}.')
+        try:
+            data = await self.vision.ask_json(ref["path"], prompt)
+        except Exception as exc:  # noqa: BLE001
+            await self.emit({"type": "log", "tone": "warn", "text": f"desain  vision gagal, gaya dari palet saja ({exc})"})
+            return {}
+        return {k: str(v)[:400] for k, v in data.items() if isinstance(v, (str, int, float)) and str(v).strip()}
+
     async def _vision(self, refs: list[dict[str, Any]]) -> dict[str, Any]:
         paths = "\n".join(f"- {r['path']}" for r in refs)
         prompt = (f"Ini contoh desain promosi perusahaan F&B kami (gambar lokal):\n{paths}\n"
@@ -306,7 +508,7 @@ class Design:
             '"font_css": "font-family CSS terdekat yang umum, mis. \\"Poppins, sans-serif\\"", "layout": "komposisi", '
             '"motifs": "elemen grafis berulang", "tone": "nada pesan", "imagery": "gaya foto/ilustrasi makanan"}.')
         try:
-            out = await self.hermes.run(prompt, instructions)
+            out = await self.hermes.run(prompt, instructions, agent="desainer")
         except HermesError as exc:
             await self.emit({"type": "log", "tone": "warn", "text": f"desain  vision gagal, gaya dari palet saja ({exc})"})
             return {}
@@ -416,7 +618,7 @@ class Design:
                     f"Buat gambar dengan image_generate. aspect_ratio: {aspect}. Prompt: {prompt}",
                     "Panggil tool image_generate tepat sekali dengan prompt dan aspect_ratio yang diberikan. Jangan mengubah "
                     'prompt. Balas HANYA JSON {"image": "url atau path gambar hasil", "error": null} atau '
-                    '{"image": null, "error": "alasan"}.')
+                    '{"image": null, "error": "alasan"}.', agent="desainer")
             except HermesError as exc:
                 hero["error"] = str(exc)[:200]
                 break
@@ -459,7 +661,9 @@ class Design:
     def state(self) -> dict[str, Any]:
         return {"style": self.style(), "refs": [{"id": r["id"], "name": r["name"], "role": r["designRole"],
                                                   "createdAt": r.get("createdAt")} for r in self.refs()],
-                "needsRefs": self.needs_refs()}
+                "needsRefs": self.needs_refs(),
+                "assets": [{**a, "url": f"/bridge/design/assets/{a['file']}"} for a in self.assets()],
+                "assetTypes": self.ASSET_TYPES, "vision": bool(self.vision is not None and self.vision.enabled)}
 
     def ref_image(self, sid: str) -> Path | None:
         r = next((x for x in self.refs() if x["id"] == sid), None)

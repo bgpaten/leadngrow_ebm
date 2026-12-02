@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import type { GoogleProgress, AnalystState, CompetitorState, GoogleState, DataNeeds, ProgramsState, DesignState, PdcaState, ProgramPlan, Readiness,
+import type { GoogleProgress, AnalystState, CompetitorState, GoogleState, DataNeeds, ProgramsState, CasefilesState, TeamChatState, DesignState, PdcaState, ProgramPlan, Readiness,
   Agent, Campaign, CampaignDraft, DataSource, ApiEndpoint, ParseResult, Point,
   QuestLogItem, TerminalLog, DialogState, WsEvent, ScrapeFinding, PdcaResult, Trigger,
   OfficeEvent, LinkStatus, Fx, SourceRecord, ChatLine, TriggerRules, TriggerLogEntry, IntelScan, Session, BridgeHealth, LocalUpload,
 } from './types'
-import { ROOMS, getRoom, placed, BOSS_START } from './map'
+import { ROOMS, getRoom, BOSS_START } from './map'
 
 interface AgentSeed {
   id: string; name: string; role: string; stage: number; home: Point; glyph: string; color: string
@@ -12,14 +12,14 @@ interface AgentSeed {
 
 // 8 agents (the 9th character is the boss avatar, handled separately).
 export const AGENT_SEEDS: AgentSeed[] = [
-  { id: 'data', name: 'Data', role: 'Data Collector', stage: 1, home: placed({ x: 5, y: 6 }), glyph: '📄', color: '#5aa9e6' },
-  { id: 'scout', name: 'Scout', role: 'Market Scout', stage: 2, home: placed({ x: 14, y: 6 }), glyph: '🔭', color: '#3aa7a0' },
-  { id: 'strategi', name: 'Strategi', role: 'Strategist', stage: 3, home: placed({ x: 22, y: 6 }), glyph: '📋', color: '#8b6bd6' },
-  { id: 'kalender', name: 'Kalender', role: 'Planner', stage: 4, home: placed({ x: 25, y: 6 }), glyph: '📅', color: '#c96f4a' },
-  { id: 'kalkulus', name: 'Kalkulus', role: 'Finance Analyst', stage: 5, home: placed({ x: 34, y: 6 }), glyph: '🧮', color: '#d9a441' },
-  { id: 'desainer', name: 'Desainer', role: 'Designer', stage: 7, home: placed({ x: 6, y: 18 }), glyph: '🎨', color: '#c56ba8' },
-  { id: 'poster', name: 'Poster', role: 'Publisher', stage: 8, home: placed({ x: 20, y: 21 }), glyph: '📣', color: '#4ac2c2' },
-  { id: 'pemantau', name: 'Pemantau', role: 'PDCA Monitor', stage: 9, home: placed({ x: 33, y: 18 }), glyph: '📡', color: '#4ac26a' },
+  { id: 'data', name: 'Data', role: 'Data Collector', stage: 1, home: { x: 5, y: 6 }, glyph: '📄', color: '#5aa9e6' },
+  { id: 'scout', name: 'Scout', role: 'Market Scout', stage: 2, home: { x: 16, y: 6 }, glyph: '🔭', color: '#3aa7a0' },
+  { id: 'strategi', name: 'Strategi', role: 'Strategist', stage: 3, home: { x: 25, y: 6 }, glyph: '📋', color: '#8b6bd6' },
+  { id: 'kalender', name: 'Kalender', role: 'Planner', stage: 4, home: { x: 29, y: 6 }, glyph: '📅', color: '#c96f4a' },
+  { id: 'kalkulus', name: 'Kalkulus', role: 'Finance Analyst', stage: 5, home: { x: 38, y: 6 }, glyph: '🧮', color: '#d9a441' },
+  { id: 'desainer', name: 'Desainer', role: 'Designer', stage: 7, home: { x: 38, y: 17 }, glyph: '🎨', color: '#c56ba8' },
+  { id: 'poster', name: 'Poster', role: 'Publisher', stage: 8, home: { x: 5, y: 17 }, glyph: '📣', color: '#4ac2c2' },
+  { id: 'pemantau', name: 'Pemantau', role: 'PDCA Monitor', stage: 9, home: { x: 10, y: 28 }, glyph: '📡', color: '#4ac26a' },
 ]
 
 function makeAgents(): Agent[] {
@@ -59,6 +59,8 @@ export interface OfficeState {
   playing: boolean
   simRunning: boolean
   splitScreen: boolean
+  /** M12: agents & rooms list (left) is hidden by default; the avatar strip replaces it */
+  sidebarOpen: boolean
   soundOn: boolean
   reducedMotion: boolean
   /** Tile the 3D camera should glide to (bumped `seq` re-triggers the same tile). */
@@ -82,6 +84,12 @@ export interface OfficeState {
   analyst: AnalystState | null
   needs: DataNeeds | null
   programs: ProgramsState | null
+  casefiles: CasefilesState | null
+  teamChat: TeamChatState | null
+  /** M10: who sits at the Bos meeting table for Tanya Tim (game/leisure.ts seats them) */
+  meeting: { agents: string[]; until: number; seq: number } | null
+  /** text waiting in the Tanya Tim box ("Minta program" buttons fill it) */
+  chatDraft: string | null
   competitors: CompetitorState | null
   google: GoogleState | null
   googleProgress: GoogleProgress | null
@@ -156,7 +164,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
   speed: 1,
   playing: true,
   simRunning: false,
-  splitScreen: true,
+  splitScreen: false,          // M12: the activity log is opt-in; the ticker shows the latest line
+  sidebarOpen: false,          // M12: the avatar strip replaces the agents & rooms list
   soundOn: false,
   reducedMotion: typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   cameraFocus: null,
@@ -176,6 +185,10 @@ export const useOffice = create<OfficeState>((set, get) => ({
   analyst: null,
   needs: null,
   programs: null,
+  casefiles: null,
+  teamChat: null,
+  meeting: null,
+  chatDraft: null,
   competitors: null,
   google: null,
   googleProgress: null,
@@ -189,7 +202,7 @@ export const useOffice = create<OfficeState>((set, get) => ({
   fx: [],
   followBoss: false,
   cameraReset: 0,
-  bloom: true,
+  bloom: false,                // M12: calm by default; the neon glow is a toggle
   dayNight: true,
 
   setDialog: d => set({ dialog: d }),
@@ -251,6 +264,8 @@ export const useOffice = create<OfficeState>((set, get) => ({
           analyst: e.analyst ?? st.analyst,
           needs: e.needs ?? st.needs,
           programs: e.programs ?? st.programs,
+          casefiles: e.casefiles ?? st.casefiles,
+          teamChat: e.teamChat ?? st.teamChat,
           competitors: e.competitors ?? st.competitors,
           google: e.google ?? st.google,
           googleProgress: e.google ? (e.google.running ? e.google.progress ?? null : null) : st.googleProgress,
@@ -320,6 +335,36 @@ export const useOffice = create<OfficeState>((set, get) => ({
       case 'program.materials': {
         const st = get().programs
         if (st) set({ programs: { ...st, programs: st.programs.map(p => p.id === e.programId ? { ...p, materials: e.materials } : p) } })
+        break
+      }
+      case 'casefile.updated': {
+        const cur = get().casefiles ?? { casefiles: [], running: [], stages: {} }
+        const was = cur.casefiles.find(c => c.id === e.casefile.id)
+        const list = was ? cur.casefiles.map(c => c.id === e.casefile.id ? e.casefile : c) : [e.casefile, ...cur.casefiles]
+        set({ casefiles: { ...cur, casefiles: list } })
+        if (e.casefile.status === 'menunggu_bos' && was?.status !== 'menunggu_bos')
+          s.addQuest({ text: `Laporan wilayah ${e.casefile.region} siap — ${e.casefile.waiting} program menunggu keputusan Bos`, kind: 'task', roomId: 6 })
+        break
+      }
+      case 'office.reset':
+        // another screen reset the office: reload so every panel starts from the empty state
+        s.addTerminal(`kantor direset oleh ${e.by}`, 'warn')
+        setTimeout(() => window.location.reload(), 1500)
+        break
+      case 'meeting.update':
+        set(st => ({ meeting: { agents: e.agents, until: Date.now() + e.seconds * 1000, seq: (st.meeting?.seq ?? 0) + 1 } }))
+        break
+      case 'meeting.say':
+        s.patchAgent(e.agentId, { speech: e.text, speechStatus: true })
+        setTimeout(() => {
+          const a = get().agents.find(x => x.id === e.agentId)
+          if (a?.speech === e.text) get().patchAgent(e.agentId, { speech: undefined })
+        }, 9000)
+        break
+      case 'teamchat.updated': {
+        const cur = get().teamChat ?? { threads: [], hermes: false }
+        const rest = cur.threads.filter(t => t.id !== e.thread.id)
+        set({ teamChat: { ...cur, threads: [e.thread, ...rest] } })
         break
       }
       case 'archive.fetch':
@@ -393,9 +438,9 @@ export const useOffice = create<OfficeState>((set, get) => ({
       case 'agent.message': {
         const prev = s.agents.find(a => a.id === e.agentId)
         // Hermes often streams JSON for the strategy stage: show it as plain words.
-        const raw = (prev?.speech ?? '') + e.text
+        const raw = (prev?.speechStatus ? '' : prev?.speech ?? '') + e.text   // a break / status bubble is not part of the stream
         const speech = raw.replace(/"[A-Za-z_]+"\s*:/g, ' ').replace(/[{}[\]"`]/g, '').replace(/\s+/g, ' ').trim().slice(-160)
-        s.patchAgent(e.agentId, { speech, state: 'thinking' })
+        s.patchAgent(e.agentId, { speech, state: 'thinking', speechStatus: false })
         break
       }
       case 'tool.result':

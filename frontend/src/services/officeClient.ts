@@ -1,6 +1,6 @@
 import { useOffice } from '@/game/store'
 import { runSimulation, resolveApproval, startCampaignFromInput } from '@/game/simulation'
-import type { BridgeHealth, CampaignDraft, AnalystState, CompetitorState, DesignState, GoogleState, ProgramsState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
+import type { BridgeHealth, CampaignDraft, AnalystState, CompetitorState, DesignState, GoogleState, ProgramsState, RoadmapState, TeamThread, CasefilesState, HppNeed, PdcaState, IntelScan, LocalUpload, Objective, OfficeEvent, ScheduleType, Readiness, ResearchState, Session, ShelfInfo, ShelfPage, SourceRecord, TriggerRules } from '@/game/types'
 import { hermesClient, onHermesEvent } from './hermesClient'
 
 /**
@@ -251,7 +251,27 @@ export const officeClient = {
   },
 
   async setDesignRole(sid: string, role: 'contoh' | 'logo' | null) {
-    const d = await post<DesignState>(`/bridge/sources/${encodeURIComponent(sid)}/design-role`, { role }, 'PUT')
+    // show the Bos' choice at once (the socket echo may lag or be down), roll back if the bridge refuses it
+    const patch = (r: 'contoh' | 'logo' | null | undefined, by?: string) => useOffice.setState(st => ({
+      sources: st.sources.map(x => x.id === sid ? { ...x, designRole: r, designRoleBy: by } : x) }))
+    const before = useOffice.getState().sources.find(x => x.id === sid)
+    patch(role, 'bos')
+    try {
+      const d = await post<DesignState>(`/bridge/sources/${encodeURIComponent(sid)}/design-role`, { role }, 'PUT')
+      useOffice.setState({ design: d })
+    } catch (e) {
+      patch(before?.designRole, before?.designRoleBy)
+      throw e
+    }
+  },
+
+  /** cut logo / product photos out of one example design again */
+  async extractDesignRef(sid: string) {
+    const d = await post<DesignState>(`/bridge/design/refs/${encodeURIComponent(sid)}/extract`, {})
+    useOffice.setState({ design: d })
+  },
+  async editDesignAsset(aid: string, patch: { type?: string; label?: string; delete?: boolean }) {
+    const d = await post<DesignState>(`/bridge/design/assets/${encodeURIComponent(aid)}`, patch, 'PUT')
     useOffice.setState({ design: d })
   },
 
@@ -294,6 +314,65 @@ export const officeClient = {
 
   async runCompetitorResearch(region: string, force = false) {
     return post<unknown>('/bridge/competitors/research', { region, force })
+  },
+
+  /** M8: Bos decision per program in a region report — acc / revisi (with a note) / tolak */
+  async decideCasefile(casefileId: string, programId: string, decision: 'acc' | 'revisi' | 'tolak', notes = '') {
+    return post<unknown>(`/bridge/casefiles/${encodeURIComponent(casefileId)}/programs/${encodeURIComponent(programId)}/decision`,
+      { decision, notes })
+  },
+  /** M10 Tanya Tim: one question to the whole team (Strategi coordinates) */
+  async askTeam(message: string, threadId?: string) {
+    return post<TeamThread>('/bridge/team-chat', { message, threadId })
+  },
+  async proposeFromChat(threadId: string, messageId: string) {
+    return post<TeamThread>(`/bridge/team-chat/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/propose`, {})
+  },
+  /** Lemari Pengaturan (Bos): credentials, gateway, per-agent models — applied live by the bridge. */
+  async getControl() {
+    const r = await fetch('/bridge/control')
+    if (!r.ok) throw new Error(r.status === 403 ? 'hanya Bos' : `HTTP ${r.status}`)
+    return r.json() as Promise<ControlView>
+  },
+  async saveControl(patch: { values?: Record<string, unknown>; agentModels?: Record<string, string> }) {
+    return post<ControlView>('/bridge/control', patch, 'PUT')
+  },
+  async controlModels() {
+    return (await fetch('/bridge/control/models')).json() as Promise<{ models: string[]; error: string | null }>
+  },
+  async controlTest() {
+    return (await fetch('/bridge/control/test')).json() as Promise<{
+      hermes: { enabled: boolean; reachable: boolean; url: string }; router: { reachable: boolean; models: number; error: string | null } }>
+  },
+  /** Reset untuk demo (Bos): what would go, then do it (a backup is written first). */
+  async resetPreview() {
+    const r = await fetch('/bridge/admin/reset')
+    if (!r.ok) throw new Error(r.status === 403 ? 'hanya Bos' : `HTTP ${r.status}`)
+    return r.json() as Promise<{ counts: Record<string, number>; kept: string[] }>
+  },
+  async resetOffice(scope: 'kerja' | 'total', restart = true) {
+    return post<{ backup: string; removed: Record<string, number> }>('/bridge/admin/reset', { scope, restart })
+  },
+  async getRoadmap() {
+    const r = await fetch('/bridge/roadmap')
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    return r.json() as Promise<RoadmapState>
+  },
+  /** Bos: which programs may be proposed — 'promo' (per wilayah, default) or 'semua' */
+  async setCasefileFocus(focus: 'promo' | 'semua') {
+    const st = await post<CasefilesState>('/bridge/casefiles/focus', { focus }, 'PUT')
+    useOffice.setState({ casefiles: st })
+  },
+  async getProfiles() {
+    const r = await fetch('/bridge/profiles')
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    return r.json() as Promise<unknown>
+  },
+  async editRegionProfile(region: string, patch: Record<string, unknown>) {
+    return post<unknown>(`/bridge/profiles/${encodeURIComponent(region)}`, { patch }, 'PUT')
+  },
+  async researchRegionProfile(region: string) {
+    return post<unknown>('/bridge/profiles/research', { region })
   },
 
   async decideProgramProposal(id: string, accept: boolean) {
@@ -490,4 +569,15 @@ function fileToBase64(file: File): Promise<string> {
     r.onerror = () => reject(r.error ?? new Error('gagal membaca berkas'))
     r.readAsDataURL(file)
   })
+}
+
+export interface SecretValue { set: boolean; hint: string }
+export interface ControlView {
+  values: Record<string, string | number | boolean | SecretValue>
+  changed: string[]
+  agentModels: Record<string, string>
+  agents: string[]
+  prefix: string
+  updatedAt?: number
+  updatedBy?: string
 }

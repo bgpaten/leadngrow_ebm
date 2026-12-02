@@ -29,7 +29,7 @@
       "port": 8090
     },
     {
-      "name": "bridge-test",
+      "name": "bridge-m8",
       "runtimeExecutable": "python",
       "runtimeArgs": [
         "-m",
@@ -40,18 +40,18 @@
         "--host",
         "127.0.0.1",
         "--port",
-        "8095"
+        "8096"
       ],
-      "port": 8095,
+      "port": 8096,
       "autoPort": false,
       "env": {
-        "BRIDGE_DB": "bridge/data/test-m6a1.db",
+        "BRIDGE_DB": "bridge/data/m8-preview.db",
         "SCHEDULER": "0",
         "HERMES_ENABLED": "0"
       }
     },
     {
-      "name": "frontend-test",
+      "name": "frontend-m8",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "--prefix",
@@ -60,13 +60,13 @@
         "dev",
         "--",
         "--port",
-        "5180",
+        "5181",
         "--strictPort"
       ],
-      "port": 5180,
+      "port": 5181,
       "autoPort": false,
       "env": {
-        "BRIDGE_URL": "http://127.0.0.1:8095",
+        "BRIDGE_URL": "http://127.0.0.1:8096",
         "VITE_OFFICE_MODE": "bridge"
       }
     }

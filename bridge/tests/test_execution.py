@@ -89,7 +89,7 @@ class MaterialsTest(ExecutionTest):
         if any("poster" in x.lower() for x in actions):
             self.assertIn("poster", [a["id"] for a in m["assets"] if a["group"] == "cetak"])
         self.assertTrue(all(m["posts"][ch]["caption"] and m["posts"][ch]["status"] == "draf" for ch in CHANNELS))
-        self.assertIn("layout tanpa foto AI", m["picture"])                     # no image provider in tests
+        self.assertIn("layout tanpa foto", m["picture"])                        # no image provider / product photo in tests
         self.assertNotIn("menutup kekurangan", m["copy"]["headline"] + m["copy"]["tagline"])   # customer-facing copy
         step = next(s for s in prog["execution"]["steps"] if s["agent"] == "desainer")
         self.assertIn("gambar sosmed", step["text"])

@@ -26,9 +26,14 @@ export function Cyl({ p, r, h, m }: { p: V3; r: number; h: number; m: THREE.Mate
   return <mesh geometry={GEO.cyl} material={m} position={[p[0], p[1] + h / 2, p[2]]} scale={[r * 2, h, r * 2]} castShadow />
 }
 
-const WALL_T = 0.16
-const WALL_TALL = 1.5
-const WALL_LOW = 0.45
+const WALL_T = 0.14
+const WALL_TALL = 1.9          // M12: real interior walls on the far sides…
+const WALL_LOW = 1.0           // …and glass partitions on the near sides, so the inside stays visible
+/** Room floor: the room colour toned down into a carpet / wood tone instead of a glowing tint. */
+function floorTone(c: string): string {
+  const a = new THREE.Color(c), b = new THREE.Color('#1e2530')
+  return '#' + b.lerp(a, 0.28).getHexString()
+}
 export const LABEL_Z: [number, number] = [20, 0] // keep drei <Html> below dialogs (z-index 50)
 
 /* ------------------------------------------------------------------ */
@@ -73,10 +78,16 @@ function WallRun({ r, side, trim }: { r: Room; side: Side; trim: THREE.Material 
         const size: V3 = horizontal ? [len, h, WALL_T] : [WALL_T, h, len]
         const trimPos: V3 = horizontal ? [mid, h, line] : [line, h, mid]
         const trimSize: V3 = horizontal ? [len, 0.05, WALL_T + 0.02] : [WALL_T + 0.02, 0.05, len]
+        const baseSize: V3 = horizontal ? [len, 0.12, WALL_T + 0.02] : [WALL_T + 0.02, 0.12, len]
         return (
           <group key={i}>
-            <B p={pos} s={size} m={mat(C.wall, { rough: 0.85 })} />
-            <B p={trimPos} s={trimSize} m={trim} shadow={false} />
+            {tall
+              ? <B p={pos} s={size} m={mat('#c9d1dc', { rough: 0.9 })} />
+              : <>
+                  <B p={pos} s={size} m={mat('#a5d8ff', { opacity: 0.18, rough: 0.05, metal: 0.1 })} shadow={false} />
+                  <B p={pos} s={baseSize} m={mat('#475569', { metal: 0.5 })} />
+                </>}
+            <B p={trimPos} s={trimSize} m={tall ? trim : mat('#64748b', { metal: 0.6 })} shadow={false} />
           </group>
         )
       })}
@@ -106,7 +117,7 @@ function RoomShell({ r, alert, active }: { r: Room; alert: boolean; active: bool
   }), [r.color])
   useFrame(({ clock }) => {
     trim.emissiveIntensity = alert ? 1.2 + Math.sin(clock.elapsedTime * 6) * 1.1
-      : active ? 2.2 + Math.sin(clock.elapsedTime * 3) * 0.4 : 1.1
+      : active ? 1.6 + Math.sin(clock.elapsedTime * 3) * 0.3 : 0.5
     trim.color.set(alert ? '#ff4d4d' : r.color)
     trim.emissive.set(alert ? '#ff4d4d' : r.color)
   })
@@ -118,11 +129,11 @@ function RoomShell({ r, alert, active }: { r: Room; alert: boolean; active: bool
   return (
     <group>
       {/* Floor tinted with the room colour */}
-      <mesh geometry={GEO.box} material={mat(r.color, { opacity: active ? 0.3 : 0.14, rough: 0.9, glow: active ? 0.25 : 0 })}
+      <mesh geometry={GEO.box} material={mat(floorTone(r.color), { rough: 0.9, glow: active ? 0.08 : 0 })}
         position={[cx, 0.011, cz]} scale={[x1 - x0, 0.02, z1 - z0]} receiveShadow />
       {(['back', 'left', 'front', 'right'] as Side[]).map(s => <WallRun key={s} r={r} side={s} trim={trim} />)}
       <DoorFrame r={r} trim={trim} />
-      <Html position={[cx, WALL_TALL + 0.9, z0]} center zIndexRange={LABEL_Z} style={{ pointerEvents: 'none' }}>
+      <Html position={[r.key === 'lounge' ? x0 + 5 : cx, WALL_TALL + 0.9, z0]} center zIndexRange={LABEL_Z} style={{ pointerEvents: 'none' }}>
         <div className={alert ? 'room-tag alert' : 'room-tag'} style={{ ['--room' as string]: r.color }}>
           <b>{r.name}</b><span>{r.stage}</span>
         </div>
@@ -209,6 +220,22 @@ function PropShape({ kind, accent, room }: { kind: TileKind; accent: string; roo
         <mesh geometry={GEO.sphere} material={glow} position={[0, 1.38, 0]} scale={0.24} />
         <B p={[0, 0.35, 0.26]} s={[0.4, 0.18, 0.01]} m={glow} shadow={false} />
       </>)
+    case 'control':
+      return (<>
+        {/* Lemari Pengaturan: a dark steel cabinet with a lit control screen (keys · models · gateway) */}
+        <B p={[0, 0, 0]} s={[0.9, 1.9, 0.55]} m={mat('#1f2937', { metal: 0.5, rough: 0.35 })} />
+        <B p={[0, 1.9, 0]} s={[0.95, 0.05, 0.6]} m={mat(room, { glow: 1.4 })} shadow={false} />
+        <B p={[0, 1.05, 0.28]} s={[0.72, 0.62, 0.02]} m={mat('#0b1220', { glow: 0.2 })} shadow={false} />
+        {['#fbbf24', '#38bdf8', '#4ade80'].map((c, i) => (
+          <group key={c}>
+            <B p={[-0.24, 1.45 - i * 0.18, 0.3]} s={[0.08, 0.08, 0.01]} m={mat(c, { glow: 2 })} shadow={false} />
+            <B p={[0.07, 1.46 - i * 0.18, 0.3]} s={[0.42, 0.03, 0.01]} m={mat('#e5e7eb', { glow: 0.7 })} shadow={false} />
+          </group>
+        ))}
+        {[0.25, 0.5, 0.75].map(y => <B key={y} p={[0, y, 0.28]} s={[0.78, 0.18, 0.02]} m={mat('#374151', { metal: 0.6, rough: 0.3 })} shadow={false} />)}
+        {[0.25, 0.5, 0.75].map(y => <B key={'h' + y} p={[0.3, y + 0.04, 0.3]} s={[0.12, 0.03, 0.02]} m={mat('#9ca3af', { metal: 0.9 })} shadow={false} />)}
+        <mesh geometry={GEO.sphere} material={mat('#22c55e', { glow: 2.5 })} position={[0.34, 1.78, 0.29]} scale={0.035} />
+      </>)
     case 'radar':
       return <RadarTable accent={accent} />
     case 'pdca':
@@ -273,7 +300,7 @@ function Interactable({ it, room }: { it: Room['interactables'][number]; room: R
       {/* T4 has no room of its own — label the calendar corner explicitly. */}
       {it.kind === 'calendar' && !hover && (
         <Html position={[0, 2.0, 0]} center zIndexRange={LABEL_Z} style={{ pointerEvents: 'none' }}>
-          <div className="prop-tip sub">T4 · KALENDER</div>
+          <div className="prop-tip sub">RENCANA TAHUNAN</div>
         </Html>
       )}
     </group>

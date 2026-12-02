@@ -2,19 +2,21 @@ import { useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '../../services/officeClient'
 import { CompetitorPanel } from './CompetitorPanel'
+import { RegionProfiles } from './RegionProfiles'
 
 /** Tahap 2 — Menara Pengamat: market & competitor scan through Hermes web search. */
 export function IntelDialog() {
-  const [tab, setTab] = useState<'watch' | 'scan'>(OFFICE_MODE === 'bridge' ? 'watch' : 'scan')
+  const [tab, setTab] = useState<'kompetitor' | 'profil'>('kompetitor')
   if (OFFICE_MODE !== 'bridge') return <FreeScan />
   return (
     <div className="dialog-body">
-      <h2 className="dialog-title"><span>📡</span> MENARA PENGAMAT · Kompetitor</h2>
+      <h2 className="dialog-title">Menara Pengamat</h2>
+      <p className="dialog-lead">Ruang kerja Scout: siapa pesaing di tiap wilayah, dan seperti apa wilayahnya.</p>
       <div className="pixel-tabs">
-        <button className={tab === 'watch' ? 'active' : ''} onClick={() => setTab('watch')}>Pantau kompetitor per wilayah</button>
-        <button className={tab === 'scan' ? 'active' : ''} onClick={() => setTab('scan')}>Scan bebas</button>
+        <button className={tab === 'kompetitor' ? 'active' : ''} onClick={() => setTab('kompetitor')}>Kompetitor</button>
+        <button className={tab === 'profil' ? 'active' : ''} onClick={() => setTab('profil')}>Profil wilayah</button>
       </div>
-      {tab === 'watch' ? <CompetitorPanel /> : <FreeScan embedded />}
+      {tab === 'kompetitor' ? <CompetitorPanel /> : <RegionProfiles />}
     </div>
   )
 }

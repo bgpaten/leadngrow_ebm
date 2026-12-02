@@ -103,7 +103,7 @@ class FakeHermes:
     def __init__(self, answers):
         self.answers, self.prompts = answers, []
 
-    async def run(self, prompt, instructions=""):
+    async def run(self, prompt, instructions="", agent=None):
         import json as _j
         self.prompts.append(prompt)
         sheet = prompt.split("Sheet: ", 1)[1].split("\n", 1)[0]

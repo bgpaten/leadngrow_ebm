@@ -52,7 +52,7 @@ from .hermes import Hermes
 from .pipeline import DecisionError, Pipeline, public
 from .skills import SAMPLE_ITEMS
 from .gsheets import GoogleAuth, GoogleError, GoogleSync
-from .sources import Sources
+from .sources import Sources, public_source
 from .triggers import Triggers
 from .auth import DEV_USER, SESSION_COOKIE, SESSION_TTL, Auth, AuthError, User
 from .intel import Intel
@@ -65,6 +65,15 @@ from .pdca import Pdca
 from .analyst import Analyst
 from .needs import data_needs
 from .programs import Programs
+from .casefile import Casefiles
+from .profiles import Profiles
+from .roadmap import Roadmap
+from .teamchat import TeamChat
+from .vision import Vision
+from .websearch import WebSearch, alive
+from .market import MarketPrices
+from . import admin
+from .control import Control
 from .competitors import Competitors
 from .tracking import Tracker
 from .execution import Executor
@@ -189,6 +198,33 @@ class ProgramParamsIn(BaseModel):
     params: dict[str, float] = Field(default_factory=dict)
 
 
+class FocusIn(BaseModel):
+    focus: Literal["promo", "semua"]
+
+
+class CasefileDecision(BaseModel):
+    decision: str
+    notes: str = ""
+
+
+class ProfileEdit(BaseModel):
+    patch: dict[str, Any]
+
+
+class ResetIn(BaseModel):
+    scope: Literal["kerja", "total"]
+    restart: bool = True
+
+
+class TeamAsk(BaseModel):
+    message: str
+    threadId: str | None = None
+
+
+class ProfileRun(BaseModel):
+    region: str
+
+
 class ProgramDecision(BaseModel):
     decision: Literal["choose", "reject"]
     notes: str = Field("", max_length=2000)
@@ -253,6 +289,12 @@ class MarginCheck(BaseModel):
     targetMarginPct: float | None = None
 
 
+class ControlIn(BaseModel):
+    """Lemari Pengaturan: changed fields only. A secret omitted / null stays; "" clears it."""
+    values: dict[str, Any] = {}
+    agentModels: dict[str, str] = {}
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
 
@@ -260,10 +302,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         store = Store(settings.db_path)
         bus = Bus(store)
+        app.state.control = Control(store, settings, app.state)
+        app.state.control.apply_saved()            # Lemari Pengaturan (Ruang Bos) overrides .env
         hermes = Hermes(settings.hermes_url, settings.api_key, settings.hermes_enabled, settings.hermes_timeout)
+        hermes.models = app.state.control.agent_models
         pipeline = Pipeline(settings, store, hermes, bus.emit)
         app.state.store, app.state.bus, app.state.hermes, app.state.pipeline = store, bus, hermes, pipeline
         app.state.sources = Sources(store, pipeline, bus.emit, settings.db_path.parent / "uploads")
+        app.state.vision = Vision(settings.vision_api_url, settings.vision_api_key, settings.vision_model)
+        app.state.sources.vision = app.state.vision
         app.state.triggers = Triggers(store, pipeline, bus.emit)
         app.state.sources.triggers = app.state.triggers
         app.state.triggers.sources = app.state.sources
@@ -285,6 +332,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.design = Design(store, hermes, bus.emit, app.state.research, settings.db_path.parent / "design",
                                   settings, pipeline)
         app.state.finance.design = app.state.readiness.design = app.state.sources.design = app.state.design
+        app.state.design.vision = app.state.vision
         app.state.pdca = Pdca(store, bus.emit, app.state.research, app.state.readiness, app.state.finance)
         app.state.readiness.pdca = app.state.pdca
         app.state.analyst = Analyst(store, bus.emit, app.state.readiness, app.state.research, pipeline)
@@ -292,7 +340,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.programs = Programs(store, bus.emit, app.state.readiness, app.state.finance)
         app.state.programs.today = app.state.research.today
         app.state.analyst.programs = app.state.programs
-        app.state.competitors = Competitors(store, hermes, bus.emit, app.state.readiness, pipeline)
+        # Scout researches through a Google-grounded model (Hermes' API toolset has no web_search)
+        app.state.web = WebSearch(settings.vision_api_url, settings.vision_api_key, settings.search_model)
+        # without a search-capable model Scout does NOT research through the chat model (it would invent sources)
+        scout_web = app.state.web          # off = it raises "riset web belum diatur" (search model set in the Lemari Pengaturan)
+        app.state.competitors = Competitors(store, scout_web, bus.emit, app.state.readiness, pipeline)
+        app.state.competitors.verify = alive
         app.state.competitors.today = app.state.research.today
         app.state.analyst.competitors = app.state.programs.competitors = app.state.competitors
         app.state.google_auth = GoogleAuth(store)
@@ -301,16 +354,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.tracker = Tracker(store, bus.emit, app.state.programs, app.state.readiness)
         app.state.tracker.today = app.state.research.today
         app.state.programs.tracker = app.state.tracker
-        mat_dir = settings.db_path.parent / ("materials" if settings.db_path.stem == "leadngrow" else f"materials-{settings.db_path.stem}")
+        app.state.mat_dir = mat_dir = settings.db_path.parent / ("materials" if settings.db_path.stem == "leadngrow" else f"materials-{settings.db_path.stem}")
         app.state.materials = Materials(store, bus.emit, app.state.programs, hermes, mat_dir,
                                         settings, app.state.design)
         app.state.executor = Executor(store, bus.emit, app.state.programs, app.state.materials)
         app.state.programs.executor = app.state.executor
+        # M8: Data -> Scout (kompetitor + profil wilayah) -> Strategi + Finance -> Desainer -> Bos, per wilayah
+        app.state.profiles = Profiles(store, scout_web, bus.emit, app.state.readiness, pipeline, app.state.competitors)
+        app.state.profiles.today = app.state.research.today
+        app.state.casefiles = Casefiles(store, bus.emit, app.state.programs, hermes, app.state.competitors,
+                                        app.state.profiles, app.state.materials, pipeline)
+        app.state.casefiles.analyst = app.state.analyst
+        app.state.market = MarketPrices(store, app.state.web, bus.emit, pipeline, alive)
+        app.state.casefiles.market = app.state.market
+        app.state.analyst.casefiles = app.state.casefiles
+        app.state.analyst.profiles = app.state.profiles       # M9: moment signals per region (jalur otomatis)
+        app.state.roadmap = Roadmap(app.state.readiness, app.state.profiles, app.state.programs, app.state.analyst)
+        app.state.roadmap.today = app.state.research.today
+        app.state.casefiles.roadmap = app.state.roadmap
+        # M10: Tanya Tim — the manual lane
+        app.state.teamchat = TeamChat(store, bus.emit, hermes, app.state.analyst, app.state.programs, app.state.casefiles,
+                                      app.state.profiles, app.state.competitors, app.state.roadmap, app.state.readiness)
+        app.state.teamchat.web = app.state.web
+        retired = app.state.casefiles.retire_old_suggestions() + app.state.casefiles.apply_focus()
+        if retired:
+            log.info("M8: %d usulan lama dikembalikan ke alur berkas wilayah", retired)
         if settings.scheduler_enabled:
             app.state.analyst.start(float(os.environ.get("ANALYST_INTERVAL_S", "3600")))
             app.state.google.start()
         await asyncio.to_thread(app.state.readiness.evaluate)
         app.state.research.resume()
+        app.state.design.startup()             # pictures in Pusat Data → design references; re-learn if behind
         app.state.startup_pdca = asyncio.get_running_loop().create_task(app.state.readiness.refresh("startup"))
         app.state.bigdata.start()
         log.info("bridge up · db=%s · hermes=%s (enabled=%s, stages=%s, key=%s)", settings.db_path,
@@ -326,7 +400,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Background work runs SQLite in worker threads: let it finish (bounded) before the store closes —
         # cancelling the asyncio task would not stop the thread and it would hit a closed connection.
         pending = [app.state.startup_pdca, *app.state.research.tasks.values(), *app.state.design.tasks,
-                   *app.state.competitors.tasks.values()]
+                   *app.state.competitors.tasks.values(), *app.state.casefiles.tasks.values(),
+                   *app.state.profiles.tasks.values(), *app.state.teamchat.tasks.values()]
         pending = [t for t in pending if not t.done()]
         if pending:
             _, late = await asyncio.wait(pending, timeout=30)
@@ -429,6 +504,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "analyst": app.state.analyst.state(),
             "programs": app.state.programs.state(),
             "competitors": app.state.competitors.state(),
+            "casefiles": app.state.casefiles.state(),
+            "profiles": app.state.profiles.state(),
+            "teamChat": app.state.teamchat.state(),
             "google": app.state.google.state(),
             "needs": data_needs(app.state.store, app.state.readiness, app.state.design),
             "events": app.state.store.recent_events(40),
@@ -768,12 +846,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         await app.state.bus.emit({"type": "source.upsert", "source": public_source(src)})
-        await app.state.design.refs_changed()
+        app.state.design.request_refresh(delay=0.5)        # vision takes a minute: learn in the background
         return app.state.design.state()
 
     @app.post("/bridge/design/learn")
     async def design_learn(_: User = Depends(require_bos)) -> dict[str, Any]:
-        await app.state.design.refs_changed()
+        app.state.design.request_refresh(delay=0.1)
         return app.state.design.state()
 
     @app.post("/bridge/plan-campaigns/{cid}/design", status_code=202)
@@ -791,6 +869,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "berkas desain tidak ada")
         return FileResponse(p, media_type="image/svg+xml" if name.endswith(".svg") else "image/png",
                             headers={"Cache-Control": "private, max-age=3600", "Content-Security-Policy": "script-src 'none'"})
+
+    @app.get("/bridge/design/assets/{name}")
+    async def design_asset(name: str) -> FileResponse:
+        p = app.state.design.asset_file(name)
+        if not p:
+            raise HTTPException(404, "aset tidak ada")
+        return FileResponse(p, media_type="image/png")
+
+    @app.post("/bridge/design/refs/{sid}/extract", status_code=202)
+    async def design_extract(sid: str, _: User = Depends(require_bos)) -> dict[str, Any]:
+        ref = next((r for r in app.state.design.refs() if r["id"] == sid), None)
+        if not ref:
+            raise HTTPException(404, "referensi tidak ada")
+        made = await app.state.design.extract_assets(ref, force=True)
+        return {"made": len(made), **app.state.design.state()}
+
+    @app.put("/bridge/design/assets/{aid}")
+    async def design_asset_edit(aid: str, d: dict[str, Any], _: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            app.state.design.edit_asset(aid, d)
+        except KeyError as exc:
+            raise HTTPException(404, "aset tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.bus.emit({"type": "design.updated", "style": app.state.design.style()})
+        return app.state.design.state()
 
     @app.get("/bridge/design/refs/{sid}")
     async def design_ref_image(sid: str) -> FileResponse:
@@ -831,9 +935,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         prog = app.state.programs.get(prog_id)
         if not prog:
             raise HTTPException(404, f"program {prog_id} tidak ada")
-        problem = next((p for p in app.state.analyst.problems() if p["id"] == prog["problemId"]), None)
-        siblings = [p for p in app.state.programs.list_programs(include_old=True) if p["problemId"] == prog["problemId"]]
-        model = await asyncio.to_thread(program_model, app.state.store, prog, problem, siblings)
+        probs = {p["id"]: p for p in app.state.analyst.problems()}
+        problem = probs.get(prog["problemId"])
+        cf = app.state.casefiles.get(prog["casefileId"]) if prog.get("casefileId") else None
+        if cf:                                     # M8: one report per program of a region report
+            sigs = [probs.get(i) or next((x for x in cf.get("signals") or [] if x["id"] == i), None) for i in prog.get("problemIds") or []]
+            model = await asyncio.to_thread(program_model, app.state.store, prog, problem, [], cf, [x for x in sigs if x])
+        else:
+            siblings = [p for p in app.state.programs.list_programs(include_old=True) if p["problemId"] == prog["problemId"]]
+            model = await asyncio.to_thread(program_model, app.state.store, prog, problem, siblings)
         model["filesDir"] = str(app.state.materials.dir)
         return await asyncio.to_thread(_report, model, fmt)
 
@@ -888,6 +998,132 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await app.state.analyst.run("asumsi program diubah")
         return app.state.programs.state()
 
+    # ------------------------------------------------------------ M8 berkas wilayah
+    @app.get("/bridge/casefiles")
+    async def casefiles() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.casefiles.state)
+
+    @app.put("/bridge/casefiles/focus")
+    async def casefile_focus(d: FocusIn, _: User = Depends(require_bos)) -> dict[str, Any]:
+        out = app.state.casefiles.set_focus(d.focus)
+        await app.state.bus.emit({"type": "log", "tone": "info", "text": f"bos  fokus pengajuan: {d.focus}"
+                                                                          + (f" — {out['retired']} draf di luar fokus ditarik" if out["retired"] else "")})
+        asyncio.get_running_loop().create_task(app.state.analyst.run("fokus pengajuan diubah"))
+        return {**out, **app.state.casefiles.state()}
+
+    @app.get("/bridge/casefiles/{cid}")
+    async def casefile(cid: str) -> dict[str, Any]:
+        cf = app.state.casefiles.get(cid)
+        if not cf:
+            raise HTTPException(404, f"berkas {cid} tidak ada")
+        return app.state.casefiles.view(cf)
+
+    @app.post("/bridge/casefiles/{cid}/programs/{prog_id}/decision")
+    async def casefile_decision(cid: str, prog_id: str, d: CasefileDecision, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.casefiles.decide(cid, prog_id, d.decision, d.notes, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"{exc} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    # ------------------------------------------------------------ Lemari Pengaturan (Bos)
+    @app.get("/bridge/control")
+    async def control_view(_: User = Depends(require_bos)) -> dict[str, Any]:
+        return app.state.control.view()
+
+    @app.put("/bridge/control")
+    async def control_update(d: ControlIn, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            out = app.state.control.update(d.model_dump(), by=u.name)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        await app.state.bus.emit({"type": "log", "tone": "info", "text": f"pengaturan  {u.name} mengubah pengaturan kantor"})
+        return out
+
+    @app.get("/bridge/control/models")
+    async def control_models(_: User = Depends(require_bos)) -> dict[str, Any]:
+        return await app.state.control.models()
+
+    @app.get("/bridge/control/test")
+    async def control_test(_: User = Depends(require_bos)) -> dict[str, Any]:
+        return await app.state.control.test()
+
+    # ------------------------------------------------------------ reset untuk demo (Bos)
+    @app.get("/bridge/admin/reset")
+    async def reset_preview(_: User = Depends(require_bos)) -> dict[str, Any]:
+        return {"counts": admin.counts(app.state.store), "kept": list(admin.KEPT)}
+
+    @app.post("/bridge/admin/reset")
+    async def reset_now(d: ResetIn, u: User = Depends(require_bos)) -> dict[str, Any]:
+        st = app.state
+        # stop the team's background work first, so nothing writes into tables while they are emptied
+        busy = [*st.casefiles.tasks.values(), *st.teamchat.tasks.values(), *st.competitors.tasks.values(),
+                *st.profiles.tasks.values(), *st.research.tasks.values(), *st.executor._tasks.values()]
+        for t in busy:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*busy, return_exceptions=True)
+        await P().shutdown()
+        P().tasks.clear()
+        st.casefiles._extra.clear()
+        st.casefiles._again.clear()
+        copy = await asyncio.to_thread(admin.backup, st.store, settings.db_path.parent / "backups")
+        out = await asyncio.to_thread(admin.reset, st.store, d.scope, st.mat_dir, settings.db_path.parent / "uploads")
+        for a in P().agents:
+            P().agents[a].update(state="idle", campaignId=None, tool=None)
+        await asyncio.to_thread(st.readiness.evaluate)
+        log.warning("reset %s oleh %s; cadangan: %s", d.scope, u.name, copy)
+        await st.bus.emit({"type": "office.reset", "scope": d.scope, "by": u.name})
+        await st.bus.emit({"type": "log", "tone": "warn", "text": f"reset  {u.name} mereset {'hasil kerja tim' if d.scope == 'kerja' else 'semua data'} — cadangan: {copy.name}"})
+        if d.restart and d.scope == "kerja":
+            # kept with the casefile tasks so a shutdown waits for it instead of closing the database under it
+            st.casefiles.tasks["reset-scan"] = asyncio.get_running_loop().create_task(st.analyst.run("mulai dari nol (reset demo)"))
+        return {**out, "backup": copy.name}
+
+    @app.get("/bridge/team-chat")
+    async def team_chat() -> dict[str, Any]:
+        return app.state.teamchat.state()
+
+    @app.post("/bridge/team-chat", status_code=202)
+    async def team_ask(d: TeamAsk, request: Request) -> dict[str, Any]:
+        try:
+            return await app.state.teamchat.ask(d.message, d.threadId, by=user(request).name)
+        except KeyError as exc:
+            raise HTTPException(404, f"percakapan {exc} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/bridge/team-chat/{tid}/messages/{mid}/propose")
+    async def team_propose(tid: str, mid: str, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            return await app.state.teamchat.propose(tid, mid, by=u.name)
+        except KeyError as exc:
+            raise HTTPException(404, f"{exc} tidak ada") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/bridge/roadmap")
+    async def roadmap() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.roadmap.state)
+
+    @app.get("/bridge/profiles")
+    async def profiles() -> dict[str, Any]:
+        return await asyncio.to_thread(app.state.profiles.state)
+
+    @app.put("/bridge/profiles/{region}")
+    async def profile_edit(region: str, d: ProfileEdit, u: User = Depends(require_bos)) -> dict[str, Any]:
+        try:
+            p = app.state.profiles.edit(region, d.patch, by=u.name)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await app.state.bus.emit({"type": "profiles.updated", "region": region})
+        return p
+
+    @app.post("/bridge/profiles/research", status_code=202)
+    async def profile_research(d: ProfileRun, _: User = Depends(require_bos)) -> dict[str, Any]:
+        return {"started": app.state.profiles.start(d.region, "diminta Bos", force=True) is not None}
+
     @app.post("/bridge/programs/{prog_id}/decision")
     async def program_decision(prog_id: str, d: ProgramDecision, u: User = Depends(require_bos)) -> dict[str, Any]:
         try:
@@ -940,6 +1176,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         post = ((prog or {}).get("materials") or {}).get("posts", {}).get(channel)
         if not post:
             raise HTTPException(404, "belum ada draf posting untuk kanal ini")
+        if (prog or {}).get("status") in ("disusun", "diajukan", "ditolak"):
+            raise HTTPException(409, "materi baru bisa disiarkan setelah program di-ACC Bos")
         if d.action == "manual":
             res = {"status": "manual", "detail": f"diposting manual oleh {u.name}"}
         elif d.action == "reset":

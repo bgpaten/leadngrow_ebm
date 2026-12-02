@@ -3,7 +3,7 @@ export type TileKind =
   | 'board' | 'calendar' | 'vault' | 'gauge' | 'easel' | 'printer'
   | 'antenna_fb' | 'antenna_ig' | 'antenna_tt' | 'antenna_wa'
   | 'radar' | 'pdca' | 'scanner' | 'inbox' | 'logboard' | 'server'
-  | 'chair' | 'plant' | 'carpet'
+  | 'chair' | 'plant' | 'carpet' | 'control'
 
 // Tiled-compatible tile definition. gid 0 = empty, gid 1..N map to /assets/tiles.
 export interface TileDef { id: number; kind: TileKind; solid: boolean; glyph: string; color: string }
@@ -34,14 +34,15 @@ export const TILESET: TileDef[] = [
   { id: 23, kind: 'chair', solid: false, glyph: '▭', color: '#7a5230' },
   { id: 24, kind: 'plant', solid: true, glyph: '♣', color: '#3f8f57' },
   { id: 25, kind: 'carpet', solid: false, glyph: '', color: '#39334d' },
+  { id: 26, kind: 'control', solid: true, glyph: '⚙', color: '#64748b' },
 ]
 export const TILE_BY_KIND = Object.fromEntries(TILESET.map(t => [t.kind, t.id])) as Record<TileKind, number>
 
-// Logical grid: 40 x 24 tiles. ONE tile = ONE world unit in the 3D scene
+// Logical grid: MAP_W x MAP_H tiles. ONE tile = ONE world unit in the 3D scene
 // (see game3d/world.ts). This file is the single source of truth for the
 // office layout: rooms, doors, interactables, agent stand points, walkability.
 export const MAP_W = 44
-export const MAP_H = 30
+export const MAP_H = 42   // see the floor plan above ROOMS
 
 export interface Room {
   id: number; key: string; name: string; stage: string
@@ -53,53 +54,67 @@ export interface Room {
   door: { x: number; y: number }
 }
 
+/*
+ * Office floor plan (M12 layout v2), authored directly on the final grid — one tile = one world unit.
+ *
+ *   y 1–9    ARSIP · MENARA PENGAMAT · RUANG STRATEGI · RUANG KEUANGAN     (work rooms, follow the pipeline →)
+ *   y 10–11  corridor
+ *   y 12–20  STUDIO SIARAN · ········ RUANG BOS ········ · STUDIO DESAIN   (Bos in the middle, studios flank it)
+ *   y 21–22  corridor
+ *   y 23–30  ······ RUANG RADAR ······ · ······ RUANG RAPAT ······
+ *   y 31–32  corridor
+ *   y 33–40  ················· RUANG SANTAI & KAFE ·················
+ *
+ * Columns: 9-wide rooms at x = 1, 12, 23, 34 with 2-tile passages (x 10–11, 21–22, 32–33) between them.
+ */
 export const ROOMS: Room[] = [
-  { id: 1, key: 'archive', name: 'RUANG ARSIP DATA', stage: 'Tahap 1 · Backlog & Raw Data', x: 1, y: 2, w: 8, h: 8, color: '#2dd4bf', glow: 'rgba(45,212,191,.18)',
+  { id: 1, key: 'archive', name: 'RUANG ARSIP DATA', stage: 'Merapikan data', x: 1, y: 1, w: 9, h: 9, color: '#2dd4bf', glow: 'rgba(45,212,191,.18)',
     door: { x: 5, y: 9 }, stand: { x: 5, y: 8 }, interactables: [
-      { kind: 'server', x: 2, y: 3, label: 'Panel Server / Kabel', dialog: 'data-api' },
-      { kind: 'scanner', x: 5, y: 3, label: 'Mesin Scanner', dialog: 'data-api' },
-      { kind: 'inbox', x: 7, y: 3, label: 'Kotak Masuk Data', dialog: 'data-api' },
-      { kind: 'logboard', x: 2, y: 7, label: 'Papan Log Aliran Data', dialog: 'trigger' },
-      { kind: 'shelf', x: 4, y: 3, label: 'Rak Arsip' },
+      { kind: 'server', x: 2, y: 2, label: 'Panel Server / Kabel', dialog: 'data-api' },
+      { kind: 'shelf', x: 3, y: 2, label: 'Rak Arsip' },
+      { kind: 'scanner', x: 5, y: 2, label: 'Mesin Scanner', dialog: 'data-api' },
+      { kind: 'inbox', x: 7, y: 2, label: 'Kotak Masuk Data', dialog: 'data-api' },
+      { kind: 'logboard', x: 2, y: 6, label: 'Papan Jadwal Otomatis', dialog: 'trigger' },
     ]},
-  { id: 2, key: 'intel', name: 'MENARA PENGAMAT', stage: 'Tahap 2 · Cek Ombak Eksternal', x: 10, y: 2, w: 8, h: 8, color: '#3aa7a0', glow: 'rgba(58,167,160,.18)',
-    door: { x: 14, y: 9 }, stand: { x: 14, y: 8 }, interactables: [
-      { kind: 'monitor', x: 11, y: 3, label: 'Dinding Monitor Tren', dialog: 'intel' },
-      { kind: 'monitor', x: 14, y: 3, label: 'Peta Kompetitor / GoFood', dialog: 'intel' },
-      { kind: 'monitor', x: 16, y: 3, label: 'Pin Sosmed', dialog: 'intel' },
+  { id: 2, key: 'intel', name: 'MENARA PENGAMAT', stage: 'Riset kompetitor & wilayah', x: 12, y: 1, w: 9, h: 9, color: '#3aa7a0', glow: 'rgba(58,167,160,.18)',
+    door: { x: 16, y: 9 }, stand: { x: 16, y: 8 }, interactables: [
+      { kind: 'monitor', x: 13, y: 2, label: 'Dinding Monitor Tren', dialog: 'intel' },
+      { kind: 'monitor', x: 16, y: 2, label: 'Peta Kompetitor / GoFood', dialog: 'intel' },
+      { kind: 'monitor', x: 19, y: 2, label: 'Pin Sosmed', dialog: 'intel' },
     ]},
-  { id: 3, key: 'strategy', name: 'RUANG STRATEGI', stage: 'Tahap 3–4 · Tujuan & Kalender', x: 19, y: 2, w: 9, h: 8, color: '#8b6bd6', glow: 'rgba(139,107,214,.18)',
-    door: { x: 23, y: 9 }, stand: { x: 23, y: 8 }, interactables: [
-      { kind: 'board', x: 20, y: 3, label: 'Papan Tulis Strategi', dialog: 'strategy' },
-      { kind: 'calendar', x: 25, y: 3, label: 'Kalender Dinding', dialog: 'calendar' },
+  { id: 3, key: 'strategy', name: 'RUANG STRATEGI', stage: 'Merancang program & momen', x: 23, y: 1, w: 9, h: 9, color: '#8b6bd6', glow: 'rgba(139,107,214,.18)',
+    door: { x: 27, y: 9 }, stand: { x: 27, y: 8 }, interactables: [
+      { kind: 'board', x: 24, y: 2, label: 'Papan Strategi', dialog: 'strategy' },
+      { kind: 'calendar', x: 29, y: 2, label: 'Rencana Tahunan', dialog: 'calendar' },
     ]},
-  { id: 4, key: 'finance', name: 'RUANG KEUANGAN / BRANKAS', stage: 'Tahap 5 · Kelayakan Promo', x: 29, y: 2, w: 10, h: 8, color: '#d9a441', glow: 'rgba(217,164,65,.18)',
-    door: { x: 34, y: 9 }, stand: { x: 34, y: 8 }, interactables: [
-      { kind: 'vault', x: 30, y: 3, label: 'Brankas' },
-      { kind: 'gauge', x: 34, y: 3, label: 'Meteran Margin', dialog: 'margin' },
-      { kind: 'rack', x: 37, y: 3, label: 'Rak Kalkulasi' },
+  { id: 4, key: 'finance', name: 'RUANG KEUANGAN', stage: 'Menghitung biaya', x: 34, y: 1, w: 9, h: 9, color: '#d9a441', glow: 'rgba(217,164,65,.18)',
+    door: { x: 38, y: 9 }, stand: { x: 38, y: 8 }, interactables: [
+      { kind: 'vault', x: 35, y: 2, label: 'Brankas' },
+      { kind: 'gauge', x: 38, y: 2, label: 'Meteran Margin', dialog: 'margin' },
+      { kind: 'rack', x: 41, y: 2, label: 'Rak Kalkulasi' },
     ]},
-  { id: 6, key: 'boss', name: 'RUANG BOS · APPROVAL', stage: 'Tahap 6 · Human Gate', x: 14, y: 11, w: 12, h: 7, color: '#e05c5c', glow: 'rgba(224,92,92,.2)',
-    door: { x: 20, y: 11 }, stand: { x: 20, y: 15 }, interactables: [
-      { kind: 'desk', x: 17, y: 12, label: 'Meja Kerja Bos', dialog: 'approval' },
-      { kind: 'inbox', x: 22, y: 12, label: 'Baki Persetujuan · Rencana Program', dialog: 'plan-queue' },
+  { id: 6, key: 'boss', name: 'RUANG BOS', stage: 'Keputusan Bos', x: 12, y: 12, w: 20, h: 9, color: '#e05c5c', glow: 'rgba(224,92,92,.2)',
+    door: { x: 21, y: 12 }, stand: { x: 21, y: 13 }, interactables: [
+      { kind: 'desk', x: 17, y: 15, label: 'Meja Kerja Bos', dialog: 'approval' },
+      { kind: 'inbox', x: 25, y: 15, label: 'Baki Bos · Laporan Wilayah', dialog: 'plan-queue' },
+      { kind: 'control', x: 27, y: 13, label: 'Lemari Pengaturan · kunci, model & gateway', dialog: 'settings' },
     ]},
-  { id: 7, key: 'design', name: 'STUDIO DESAIN', stage: 'Tahap 7 · Pembuatan Materi', x: 1, y: 14, w: 10, h: 8, color: '#c56ba8', glow: 'rgba(197,107,168,.18)',
-    door: { x: 6, y: 21 }, stand: { x: 6, y: 19 }, interactables: [
-      { kind: 'easel', x: 2, y: 15, label: 'Easel · Studio Desain', dialog: 'design' },
-      { kind: 'printer', x: 7, y: 15, label: 'Printer Poster' },
+  { id: 7, key: 'design', name: 'STUDIO DESAIN', stage: 'Membuat materi', x: 34, y: 12, w: 9, h: 9, color: '#c56ba8', glow: 'rgba(197,107,168,.18)',
+    door: { x: 34, y: 16 }, stand: { x: 35, y: 16 }, interactables: [
+      { kind: 'easel', x: 36, y: 13, label: 'Easel · Studio Desain', dialog: 'design' },
+      { kind: 'printer', x: 40, y: 13, label: 'Printer Poster' },
     ]},
-  { id: 8, key: 'broadcast', name: 'STUDIO SIARAN', stage: 'Tahap 8 · Publikasi', x: 12, y: 18, w: 11, h: 5, color: '#4ac2c2', glow: 'rgba(74,194,194,.18)',
-    door: { x: 17, y: 22 }, stand: { x: 17, y: 21 }, interactables: [
-      { kind: 'antenna_fb', x: 13, y: 19, label: 'Terminal Facebook', dialog: 'broadcast' },
-      { kind: 'antenna_ig', x: 15, y: 19, label: 'Terminal Instagram', dialog: 'broadcast' },
-      { kind: 'antenna_tt', x: 17, y: 19, label: 'Terminal TikTok', dialog: 'broadcast' },
-      { kind: 'antenna_wa', x: 19, y: 19, label: 'Terminal WhatsApp', dialog: 'broadcast' },
+  { id: 8, key: 'broadcast', name: 'STUDIO SIARAN', stage: 'Posting ke sosmed', x: 1, y: 12, w: 9, h: 9, color: '#4ac2c2', glow: 'rgba(74,194,194,.18)',
+    door: { x: 9, y: 16 }, stand: { x: 8, y: 16 }, interactables: [
+      { kind: 'antenna_fb', x: 2, y: 13, label: 'Terminal Facebook', dialog: 'broadcast' },
+      { kind: 'antenna_ig', x: 4, y: 13, label: 'Terminal Instagram', dialog: 'broadcast' },
+      { kind: 'antenna_tt', x: 6, y: 13, label: 'Terminal TikTok', dialog: 'broadcast' },
+      { kind: 'antenna_wa', x: 8, y: 13, label: 'Terminal WhatsApp', dialog: 'broadcast' },
     ]},
-  { id: 9, key: 'warroom', name: 'RUANG RADAR · WAR ROOM PDCA', stage: 'Tahap 9 · Monitoring', x: 27, y: 14, w: 12, h: 8, color: '#4ac26a', glow: 'rgba(74,194,106,.18)',
-    door: { x: 33, y: 21 }, stand: { x: 33, y: 19 }, interactables: [
-      { kind: 'radar', x: 28, y: 15, label: 'Layar Radar', dialog: 'radar' },
-      { kind: 'pdca', x: 35, y: 15, label: 'Roda PDCA', dialog: 'radar' },
+  { id: 9, key: 'warroom', name: 'RUANG RADAR', stage: 'Memantau program', x: 1, y: 23, w: 20, h: 8, color: '#4ac26a', glow: 'rgba(74,194,106,.18)',
+    door: { x: 10, y: 23 }, stand: { x: 10, y: 24 }, interactables: [
+      { kind: 'radar', x: 4, y: 24, label: 'Layar Radar', dialog: 'radar' },
+      { kind: 'pdca', x: 17, y: 24, label: 'Roda PDCA', dialog: 'radar' },
     ]},
 ]
 
@@ -109,13 +124,13 @@ export const ROOMS: Room[] = [
  */
 export const WORKSTATIONS: { agentId: string; x: number; y: number }[] = [
   { agentId: 'data', x: 5, y: 5 },
-  { agentId: 'scout', x: 14, y: 5 },
-  { agentId: 'strategi', x: 22, y: 5 },
-  { agentId: 'kalender', x: 25, y: 5 },
-  { agentId: 'kalkulus', x: 34, y: 5 },
-  { agentId: 'desainer', x: 6, y: 17 },
-  { agentId: 'poster', x: 20, y: 20 },
-  { agentId: 'pemantau', x: 33, y: 17 },
+  { agentId: 'scout', x: 16, y: 5 },
+  { agentId: 'strategi', x: 25, y: 5 },
+  { agentId: 'kalender', x: 29, y: 5 },
+  { agentId: 'kalkulus', x: 38, y: 5 },
+  { agentId: 'desainer', x: 38, y: 16 },
+  { agentId: 'poster', x: 5, y: 16 },
+  { agentId: 'pemantau', x: 10, y: 27 },
 ]
 
 /**
@@ -124,18 +139,18 @@ export const WORKSTATIONS: { agentId: string; x: number; y: number }[] = [
  * radar). Agents face the prop (-y) when standing here.
  */
 export const WORKSPOTS: Record<string, { x: number; y: number }> = {
-  data: { x: 5, y: 4 },
-  scout: { x: 14, y: 4 },
-  strategi: { x: 20, y: 4 },
-  kalender: { x: 25, y: 4 },
-  kalkulus: { x: 34, y: 4 },
-  desainer: { x: 2, y: 16 },
-  poster: { x: 17, y: 20 },
-  pemantau: { x: 28, y: 16 },
+  data: { x: 5, y: 3 },
+  scout: { x: 16, y: 3 },
+  strategi: { x: 24, y: 3 },
+  kalender: { x: 29, y: 3 },
+  kalkulus: { x: 38, y: 3 },
+  desainer: { x: 36, y: 14 },
+  poster: { x: 6, y: 14 },
+  pemantau: { x: 4, y: 25 },
 }
 
-/** Tile in front of the Bos approval tray (inbox at 22,12): campaigns wait here at stage 6. */
-export const TRAY = { x: 22, y: 13 }
+/** Tile in front of the Bos approval tray: region reports wait here. */
+export const TRAY = { x: 25, y: 16 }
 
 /** Stage -> agent that owns it (stage 6 is the human gate). */
 export const AGENT_FOR_STAGE: Record<number, string> = {
@@ -146,53 +161,106 @@ export const AGENT_FOR_STAGE: Record<number, string> = {
 /** Stage -> room id. */
 export const ROOM_FOR_STAGE: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 6, 7: 7, 8: 8, 9: 9 }
 
-export type DecorKind = 'plant' | 'sofa' | 'rug' | 'cooler'
+export type DecorKind = 'plant' | 'sofa' | 'rug' | 'cooler' | 'billiard' | 'pingpong' | 'cafe'
+  | 'cafetable' | 'tv' | 'coffeetable' | 'beanbag' | 'bookshelf' | 'meeting' | 'armchair' | 'stool'
+  | 'roundtable' | 'chair' | 'credenza' | 'whiteboard' | 'screen'
 
 /** Visual furniture. `solid` items block their tiles (placed off every walking route). */
 export const DECOR: { kind: DecorKind; x: number; y: number; w?: number; h?: number; color?: string }[] = [
-  { kind: 'plant', x: 7, y: 8 }, { kind: 'plant', x: 16, y: 8 }, { kind: 'plant', x: 26, y: 8 },
-  { kind: 'plant', x: 37, y: 8 }, { kind: 'plant', x: 24, y: 16 }, { kind: 'plant', x: 9, y: 20 },
-  { kind: 'plant', x: 21, y: 21 }, { kind: 'plant', x: 37, y: 20 },
-  { kind: 'sofa', x: 15, y: 16, w: 2 },
-  { kind: 'cooler', x: 0, y: 12 },
-  { kind: 'rug', x: 18, y: 14, w: 5, h: 2, color: '#e05c5c' },
-  { kind: 'rug', x: 21, y: 6, w: 5, h: 2, color: '#8b6bd6' },
-  { kind: 'rug', x: 31, y: 17, w: 4, h: 3, color: '#4ac26a' },
-  { kind: 'rug', x: 3, y: 5, w: 4, h: 2, color: '#2dd4bf' },
+  // Ruang Arsip
+  { kind: 'rug', x: 3, y: 4, w: 5, h: 3, color: '#2dd4bf' },
+  { kind: 'bookshelf', x: 8, y: 4 }, { kind: 'bookshelf', x: 8, y: 5 },
+  { kind: 'plant', x: 2, y: 8 }, { kind: 'plant', x: 8, y: 8 },
+  // Menara Pengamat
+  { kind: 'rug', x: 14, y: 4, w: 5, h: 3, color: '#3aa7a0' },
+  { kind: 'plant', x: 13, y: 8 }, { kind: 'plant', x: 19, y: 8 },
+  // Ruang Strategi
+  { kind: 'rug', x: 24, y: 4, w: 7, h: 3, color: '#8b6bd6' },
+  { kind: 'plant', x: 24, y: 8 }, { kind: 'plant', x: 30, y: 8 },
+  // Ruang Keuangan
+  { kind: 'rug', x: 36, y: 4, w: 5, h: 3, color: '#d9a441' },
+  { kind: 'plant', x: 35, y: 8 }, { kind: 'plant', x: 41, y: 8 },
+  // Studio Siaran
+  { kind: 'rug', x: 3, y: 15, w: 5, h: 3, color: '#4ac2c2' },
+  { kind: 'plant', x: 2, y: 19 }, { kind: 'plant', x: 8, y: 19 },
+  // Studio Desain
+  { kind: 'rug', x: 36, y: 15, w: 5, h: 3, color: '#c56ba8' },
+  { kind: 'bookshelf', x: 41, y: 16 },
+  { kind: 'plant', x: 35, y: 19 }, { kind: 'plant', x: 41, y: 19 },
+  // Ruang Bos: an executive office — desk zone on the left, report tray & display wall on the right; no sofas
+  { kind: 'rug', x: 15, y: 14, w: 5, h: 5, color: '#e05c5c' },
+  { kind: 'rug', x: 23, y: 15, w: 5, h: 3, color: '#7f1d1d' },
+  { kind: 'bookshelf', x: 13, y: 13 }, { kind: 'bookshelf', x: 14, y: 13 },
+  { kind: 'bookshelf', x: 29, y: 13 }, { kind: 'bookshelf', x: 30, y: 13 },
+  { kind: 'screen', x: 23, y: 13, w: 4, color: '#f87171' },
+  { kind: 'armchair', x: 16, y: 18 }, { kind: 'armchair', x: 18, y: 18 },
+  { kind: 'credenza', x: 27, y: 19, w: 3 },
+  { kind: 'plant', x: 13, y: 19 }, { kind: 'plant', x: 30, y: 19 }, { kind: 'plant', x: 19, y: 13 },
+  // Ruang Radar: dashboards on the back wall, radar table left, PDCA wheel right
+  { kind: 'rug', x: 7, y: 26, w: 7, h: 3, color: '#4ac26a' },
+  { kind: 'screen', x: 6, y: 24, w: 3, color: '#4ade80' }, { kind: 'screen', x: 12, y: 24, w: 3, color: '#38bdf8' },
+  { kind: 'bookshelf', x: 2, y: 28 },
+  { kind: 'plant', x: 2, y: 24 }, { kind: 'plant', x: 19, y: 29 }, { kind: 'plant', x: 19, y: 26 },
 ]
-const isSolidDecor = (k: DecorKind) => k !== 'rug'
 
-/* ------------------------------------------------------------------ */
-/* Wider layout: rooms are authored on the original 40x24 grid above and  */
-/* then shifted apart, so the Bos room gets breathing space on all sides. */
-/* Every point inside a room (door, props, stand, desks, workspots, tray, */
-/* decor, agent homes via placed()) moves with its room.                  */
-/* ------------------------------------------------------------------ */
-const ROOM_SHIFT: Record<string, [number, number]> = {
-  archive: [0, 0], intel: [1, 0], strategy: [2, 0], finance: [3, 0],
-  boss: [3, 3], design: [0, 4], broadcast: [3, 6], warroom: [4, 4],
-}
-const ORIGINAL_RECTS = ROOMS.map(r => ({ key: r.key, x: r.x, y: r.y, w: r.w, h: r.h }))
+/** Decor that only stands where you can walk over it (rugs) or sit on it (stools, bean bags, chairs). */
+const isSolidDecor = (k: DecorKind) => !['rug', 'stool', 'beanbag', 'chair'].includes(k)
 
-/** Map a point authored on the original grid to its place in the widened layout. */
+/** Kept for older callers: the layout is authored on the final grid now, so a point stays where it is. */
 export function placed(p: { x: number; y: number }): { x: number; y: number } {
-  const r = ORIGINAL_RECTS.find(o => p.x >= o.x && p.x < o.x + o.w && p.y >= o.y && p.y < o.y + o.h)
-  const [dx, dy] = r ? ROOM_SHIFT[r.key] ?? [0, 0] : [0, 0]
-  return { x: p.x + dx, y: p.y + dy }
+  return { x: p.x, y: p.y }
 }
 
-function movePoint(p: { x: number; y: number }) { const q = placed(p); p.x = q.x; p.y = q.y }
-for (const w of WORKSTATIONS) movePoint(w)
-for (const k of Object.keys(WORKSPOTS)) movePoint(WORKSPOTS[k])
-movePoint(TRAY)
-for (const d of DECOR) movePoint(d)
-for (const r of ROOMS) {
-  const [dx, dy] = ROOM_SHIFT[r.key] ?? [0, 0]
-  r.x += dx; r.y += dy
-  r.door = { x: r.door.x + dx, y: r.door.y + dy }
-  r.stand = { x: r.stand.x + dx, y: r.stand.y + dy }
-  r.interactables = r.interactables.map(it => ({ ...it, x: it.x + dx, y: it.y + dy }))
+/** Ruang Rapat: where Tanya Tim conversations happen — a round table for 12 in the middle, spare chairs along the
+ *  walls (18 seats in all, so new agents fit), a presentation screen and a whiteboard. */
+export const MEETING: Room = {
+  id: 11, key: 'meeting', name: 'RUANG RAPAT', stage: 'Rapat tim & Bos', x: 23, y: 23, w: 20, h: 8,
+  color: '#38bdf8', glow: 'rgba(56,189,248,.16)', door: { x: 27, y: 23 }, stand: { x: 27, y: 24 }, interactables: [],
 }
+ROOMS.push(MEETING)
+DECOR.push(
+  { kind: 'rug', x: 30, y: 24, w: 7, h: 5, color: '#0c4a6e' },
+  { kind: 'roundtable', x: 32, y: 25, w: 3, h: 3 },
+  { kind: 'screen', x: 37, y: 24, w: 4, color: '#38bdf8' },
+  { kind: 'whiteboard', x: 41, y: 27 },
+  { kind: 'chair', x: 24, y: 29 }, { kind: 'chair', x: 25, y: 29 }, { kind: 'chair', x: 26, y: 29 },
+  { kind: 'chair', x: 38, y: 29 }, { kind: 'chair', x: 39, y: 29 }, { kind: 'chair', x: 40, y: 29 },
+  { kind: 'credenza', x: 24, y: 26, w: 1 },
+  { kind: 'plant', x: 24, y: 24 }, { kind: 'plant', x: 41, y: 24 }, { kind: 'plant', x: 41, y: 29 },
+)
+
+/** Ruang Santai & Kafe: the breaks — café, billiard, ping-pong, TV corner, water cooler. */
+export const LOUNGE: Room = {
+  id: 10, key: 'lounge', name: 'RUANG SANTAI & KAFE', stage: 'Istirahat karyawan', x: 1, y: 33, w: 42, h: 8,
+  color: '#f59e0b', glow: 'rgba(245,158,11,.16)', door: { x: 21, y: 33 }, stand: { x: 21, y: 34 }, interactables: [],
+}
+ROOMS.push(LOUNGE)
+DECOR.push(
+  // café along the west wall: back bar + counter (2 rows), stools in front, two café tables
+  { kind: 'cafe', x: 3, y: 34, w: 7, h: 2, color: '#7c4a1e' },
+  ...[3, 4, 5, 7, 8, 9].map(x => ({ kind: 'stool' as const, x, y: 36 })),
+  { kind: 'cafetable', x: 4, y: 38 }, { kind: 'cafetable', x: 8, y: 38 },
+  { kind: 'plant', x: 2, y: 39 }, { kind: 'plant', x: 11, y: 34 },
+  // games in the middle
+  { kind: 'billiard', x: 13, y: 35, w: 5, h: 3, color: '#0f6b4f' },
+  { kind: 'pingpong', x: 23, y: 35, w: 5, h: 3, color: '#1d4ed8' },
+  { kind: 'rug', x: 12, y: 34, w: 7, h: 5, color: '#14532d' },
+  // TV corner along the east side: TV on the back wall, coffee table, two sofas facing it, bean bags
+  { kind: 'tv', x: 33, y: 34, w: 5 },
+  { kind: 'coffeetable', x: 34, y: 36, w: 3 },
+  { kind: 'sofa', x: 32, y: 38, w: 3 }, { kind: 'sofa', x: 36, y: 38, w: 3 },
+  { kind: 'beanbag', x: 40, y: 36 }, { kind: 'beanbag', x: 40, y: 38 },
+  { kind: 'rug', x: 32, y: 35, w: 8, h: 5, color: '#7c2d12' },
+  { kind: 'cooler', x: 30, y: 34 },
+  { kind: 'plant', x: 41, y: 34 }, { kind: 'plant', x: 29, y: 39 }, { kind: 'plant', x: 20, y: 39 },
+)
+
+/** The corridors between the room rows (drawn as runners in the 3D floor). */
+export const CORRIDORS: { x: number; y: number; w: number; h: number }[] = [
+  { x: 1, y: 10, w: 42, h: 2 }, { x: 1, y: 21, w: 42, h: 2 }, { x: 1, y: 31, w: 42, h: 2 },
+  { x: 10, y: 12, w: 2, h: 9 }, { x: 32, y: 12, w: 2, h: 9 }, { x: 21, y: 23, w: 2, h: 8 },
+  { x: 10, y: 1, w: 2, h: 9 }, { x: 21, y: 1, w: 2, h: 9 }, { x: 32, y: 1, w: 2, h: 9 },
+]
 
 /** First interactable of a kind (used by 3D captions / tray so nothing is hard-coded). */
 export function propOf(kind: TileKind): { x: number; y: number } {
@@ -201,7 +269,19 @@ export function propOf(kind: TileKind): { x: number; y: number } {
 }
 
 /** Where the Bos avatar starts: in front of the desk in the Bos room. */
-export const BOSS_START = placed({ x: 20, y: 16 })
+export const BOSS_START = { x: 17, y: 16 }
+/** The Bos' chair behind the desk (desk at 17,15): the Bos sits here, facing the room, while a desk panel is open. */
+export const BOSS_DESK = { x: 17, y: 15 }
+export const BOSS_SEAT = { x: 17, y: 14 }
+
+/** Which room a panel belongs to: opening it walks the Bos there ('desk' = sit at the Bos desk). */
+export const DIALOG_ROOM: Record<string, string> = {
+  approval: 'desk', 'plan-queue': 'desk', 'region-report': 'desk', settings: 'control', reset: 'control',
+  'data-api': 'archive', 'data-log': 'archive', trigger: 'archive',
+  intel: 'intel', strategy: 'strategy', calendar: 'strategy', roadmap: 'strategy',
+  margin: 'finance', design: 'design', broadcast: 'broadcast', radar: 'warroom', warroom: 'warroom',
+  'team-chat': 'meeting',
+}
 
 export function getRoom(id: number): Room { return ROOMS.find(r => r.id === id) ?? ROOMS[0] }
 
@@ -227,10 +307,39 @@ export function buildSolidGrid(): boolean[][] {
     }
   }
   for (const w of WORKSTATIONS) grid[w.y][w.x] = true
-  for (const d of DECOR) if (isSolidDecor(d.kind)) for (let i = 0; i < (d.w ?? 1); i++) grid[d.y][d.x + i] = true
+  for (const d of DECOR) if (isSolidDecor(d.kind)) {          // the whole footprint (tables are 3 tiles deep)
+    const h = d.kind === 'sofa' || d.kind === 'plant' || d.kind === 'cooler' || d.kind === 'tv' || d.kind === 'credenza' || d.kind === 'screen' ? 1 : d.h ?? 1
+    for (let j = 0; j < h; j++) for (let i = 0; i < (d.w ?? 1); i++) if (grid[d.y + j]) grid[d.y + j][d.x + i] = true
+  }
   return grid
 }
 
 export const SOLID = buildSolidGrid()
 export const isWalkable = (x: number, y: number) =>
   x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && !SOLID[y][x]
+
+/* ------------------------------------------------------------------ */
+/* Ruang Rapat: 12 chairs on a circle around the round table. One of     */
+/* them — at the head, on the far (north) side — is the Bos chair: the    */
+/* Bos sits there facing the whole team when Tanya Tim opens.             */
+/* ------------------------------------------------------------------ */
+export const MEETING_TABLE_SEATS = 12
+export const MEETING_SEAT_RADIUS = 2.15
+/** Ring index of the Bos chair (index i sits at angle i/12 · 360°; 9 = 270° = north side, facing the room). */
+export const MEETING_BOSS_INDEX = 9
+
+export function meetingCenter(): { x: number; y: number } | null {
+  const t = DECOR.find(d => d.kind === 'roundtable')
+  return t ? { x: t.x + ((t.w ?? 3) - 1) / 2, y: t.y + ((t.h ?? 3) - 1) / 2 } : null
+}
+
+/** The Bos chair at the round table: the tile the Bos walks to, the exact seat point, and the table centre to face. */
+export const MEETING_BOSS = (() => {
+  const c = meetingCenter() ?? { x: 0, y: 0 }
+  const a = (MEETING_BOSS_INDEX / MEETING_TABLE_SEATS) * Math.PI * 2
+  const seat = { x: c.x + Math.cos(a) * MEETING_SEAT_RADIUS, y: c.y + Math.sin(a) * MEETING_SEAT_RADIUS }
+  return { tile: { x: Math.round(seat.x), y: Math.round(seat.y) }, seat, face: c }
+})()
+
+/** Where the Bos stands to use the Lemari Pengaturan (in front of it). */
+export const CONTROL_SPOT = { x: 27, y: 14 }

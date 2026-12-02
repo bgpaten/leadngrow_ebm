@@ -148,7 +148,7 @@ export function ProgramBoard() {
               </span></div>))}
         </div>
       )}
-      {chosen.length === 0 && <p className="muted">Belum ada program dipilih. Buka <b>Masalah & usulan</b>, pilih satu usulan program — agent langsung menyiapkannya di sini.</p>}
+      {chosen.length === 0 && <p className="empty-note">Belum ada program berjalan. Program muncul di sini setelah Anda ACC di Baki Bos; tim langsung menyiapkan tugas dan materinya.</p>}
       {chosen.map(p => {
         const ph = phaseOf(p)
         return (

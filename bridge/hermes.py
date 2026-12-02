@@ -29,6 +29,11 @@ class HermesError(RuntimeError):
 
 class Hermes:
     def __init__(self, url: str, api_key: str, enabled: bool = True, timeout: float = 150.0):
+        self.models: dict[str, str] = {}      # agentId -> router model for that agent's runs ("" / missing = profile default)
+        self.configure(url, api_key, enabled, timeout)
+
+    def configure(self, url: str, api_key: str, enabled: bool = True, timeout: float = 150.0) -> None:
+        """(Re)point the client — the Lemari Pengaturan changes the gateway without a restart."""
         self.url = url.rstrip("/")
         self.enabled = enabled and bool(url)
         self.timeout = timeout
@@ -45,11 +50,14 @@ class Hermes:
             return False
 
     async def run(self, prompt: str, instructions: str = "", on_event: EventCb | None = None,
-                  session_id: str | None = None) -> str:
-        """Start a run and stream its events; returns the final output text."""
+                  session_id: str | None = None, agent: str | None = None) -> str:
+        """Start a run and stream its events; returns the final output text. `agent` picks that agent's model."""
         if not self.enabled:
             raise HermesError("Hermes disabled")
         body: dict[str, Any] = {"input": prompt}
+        model = self.models.get(agent or "")
+        if model:
+            body["model"] = model
         if instructions:
             body["instructions"] = instructions
         if session_id:

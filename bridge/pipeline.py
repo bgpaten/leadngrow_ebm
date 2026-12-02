@@ -67,6 +67,9 @@ class Pipeline:
             a: {"state": "idle", "campaignId": None, "tool": None, "roomKey": ROOM_FOR_STAGE[st]}
             for st, a in AGENT_FOR_STAGE.items()
         }
+        # a long job (e.g. a Google Sheets pull) keeps its agent at work even when a short step inside it
+        # (parsing one file, an Analyst scan) says "idle" — otherwise the avatar wanders off to play mid-job
+        self._holds: dict[str, str] = {}
 
     # ------------------------------------------------------------------ API
     async def create(self, draft: dict[str, Any]) -> dict[str, Any]:
@@ -172,7 +175,7 @@ class Pipeline:
         prev = dict(self.agents[agent_id])
         await self._agent(agent_id, "thinking", prev.get("campaignId"), "chat")
         try:
-            reply = await self.hermes.run(message, instructions, on_event, session_id=f"leadngrow-{agent_id}")
+            reply = await self.hermes.run(message, instructions, on_event, session_id=f"leadngrow-{agent_id}", agent=agent_id)
         finally:
             if buf:
                 await self.emit({"type": "agent.message", "agentId": agent_id, "campaignId": "", "text": "".join(buf)})
@@ -266,7 +269,16 @@ class Pipeline:
         await self.emit({"type": "campaign.paused", "campaignId": c["id"], "title": c["title"], "approval": card})
         await self._log(f"campaign.paused  {c['id']} PAUSED_FOR_HUMAN_VALIDATION → Ruang Bos", "warn")
 
+    def hold(self, agent: str, tool: str) -> None:
+        self._holds[agent] = tool
+
+    async def release(self, agent: str) -> None:
+        self._holds.pop(agent, None)
+        await self._agent(agent, "idle", None, None)
+
     async def _agent(self, agent: str, state: str, cid: str | None, tool: str | None) -> None:
+        if state == "idle" and agent in self._holds:
+            state, tool = "working", self._holds[agent]
         a = self.agents[agent]
         a.update(state=state, campaignId=cid, tool=tool)
         await self.emit({"type": "agent.task", "agentId": agent, **a})
@@ -434,7 +446,7 @@ class Pipeline:
 
         await self._agent(agent, "thinking", c["id"], "hermes")
         try:
-            out = await self.hermes.run(prompt, instructions, on_event)
+            out = await self.hermes.run(prompt, instructions, on_event, agent=agent)
             await flush()
             await self._log(f"hermes  {agent} · run selesai ({len(out)} karakter)", "ok")
             return out

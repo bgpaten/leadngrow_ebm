@@ -24,31 +24,30 @@ export function CompetitorPanel() {
   const fs = st.findings.filter(f => f.region === reg)
   return (
     <div className="tab-pane">
-      <p className="muted" style={{ marginTop: 0 }}>Scout meriset kompetitor per wilayah <b>saat dibutuhkan</b> — otomatis bila Analis menemukan masalah
-        tinggi/sedang baru di wilayah itu, atau saat Bos meminta — paling sering sekali sehari per wilayah. Setiap temuan wajib
-        punya tautan sumber dan tanggal (≤ 60 hari).{!st.hermes && ' ⚠ Hermes (mesin AI) sedang mati: riset web tidak bisa berjalan.'}</p>
+      <p className="dialog-lead">Scout meriset kompetitor saat laporan wilayah disusun (paling sering sekali sehari per wilayah) atau saat Anda
+        meminta. Setiap temuan punya tautan sumber dan tanggal.{!st.hermes && ' Mesin AI sedang mati, jadi riset web belum bisa berjalan.'}</p>
       {st.regions.length === 0 ? <p className="muted">Belum ada wilayah — unggah workbook promo (sheet Target) dulu.</p> : (
         <div className="pixel-tabs">{st.regions.map(x => <button key={x} className={cn(reg === x && 'active')} onClick={() => setRegion(x)}>{x}</button>)}</div>
       )}
       {error && <p className="text-red-400">⚠ {error}</p>}
       {reg && (
         <>
-          <h4 className="section-title">Kompetitor dipantau · {reg} ({list.length})</h4>
+          <h4 className="section-title">Kompetitor yang dipantau di {reg}</h4>
           <div className="chips">{list.map(c => (
             <span key={c.name} className="chip" title={c.source}>{c.name} <small>· {c.source}</small>
               {isBos && <button aria-label={`Hapus ${c.name}`} onClick={() => run(() => officeClient.editCompetitors(reg, [], [c.name]))}>✕</button>}</span>))}</div>
           <div className="flex gap-2 mt-2">
-            <input className="pixel-input" placeholder="Tambah kompetitor (mis. Ayam Geprek Bensu)" value={name} disabled={!isBos} onChange={e => setName(e.target.value)} />
-            <button className="pixel-btn small" disabled={!isBos || busy || !name.trim()} onClick={() => run(async () => { await officeClient.editCompetitors(reg, [name], []); setName('') })}>＋ {reg}</button>
-            <button className="pixel-btn small" disabled={!isBos || busy || !name.trim()} onClick={() => run(async () => { await officeClient.editCompetitors('*', [name], []); setName('') })}>＋ semua wilayah</button>
+            <input className="pixel-input" placeholder="Tambah kompetitor, mis. Ayam Geprek Bensu" value={name} disabled={!isBos} onChange={e => setName(e.target.value)} />
+            <button className="pixel-btn small" disabled={!isBos || busy || !name.trim()} onClick={() => run(async () => { await officeClient.editCompetitors(reg, [name], []); setName('') })}>Tambah di {reg}</button>
+            <button className="pixel-btn small" disabled={!isBos || busy || !name.trim()} onClick={() => run(async () => { await officeClient.editCompetitors('*', [name], []); setName('') })}>Tambah di semua wilayah</button>
           </div>
           <div className="flex items-center gap-2 mt-2">
             <small className="muted">Riset terakhir: {r ? `${new Date(r.at * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })} · ${r.status}${r.found != null ? ` · ${r.found} temuan` : ''}${r.error ? ` · ${r.error}` : ''}${r.reason ? ` · ${r.reason}` : ''}` : 'belum pernah'}</small>
             <button className="pixel-btn small push-right" disabled={!isBos || busy || running || !st.hermes} onClick={() => run(() => officeClient.runCompetitorResearch(reg, true))}>
-              {running ? '⏳ Scout meriset…' : '🔍 Riset sekarang'}</button>
+              {running ? 'Scout meriset…' : 'Riset sekarang'}</button>
           </div>
-          <h4 className="section-title">Temuan ({fs.length})</h4>
-          {fs.length === 0 ? <p className="muted">Belum ada temuan untuk {reg}.</p> : <FindingsTable rows={fs} />}
+          <h4 className="section-title">Temuan terbaru ({fs.length})</h4>
+          {fs.length === 0 ? <p className="empty-note">Belum ada temuan untuk {reg}.</p> : <FindingsTable rows={fs} />}
         </>
       )}
     </div>

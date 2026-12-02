@@ -9,12 +9,15 @@ import type { Point } from './types'
  * scene never lags far behind the backend.
  */
 
-const STEP_MS = 100
+/** ms per tile. Work is brisk; a break is a stroll, so the office shows who is relaxing (M11). */
+export const PACE = { kerja: 85, santai: 380 } as const
+export type Pace = keyof typeof PACE
 const MAX_PENDING = 3
 
 type Action = () => Promise<void>
 const queues = new Map<string, Action[]>()
 const running = new Set<string>()
+const generation = new Map<string, number>()   // bumped by cancel(): a walk in progress stops at the next tile
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -37,17 +40,19 @@ async function pump(agentId: string) {
   running.delete(agentId)
 }
 
-/** Walk an agent tile-by-tile along an A* path. Respects pause and speed. */
-export async function walkTo(agentId: string, target: Point): Promise<void> {
+/** Walk an agent tile-by-tile along an A* path. Respects pause and speed. Default pace = work. */
+export async function walkTo(agentId: string, target: Point, pace: Pace = 'kerja'): Promise<void> {
   const agent = useOffice.getState().agents.find(a => a.id === agentId)
   if (!agent) return
   const path = aStar(agent.pos, target)
   if (path.length < 2) return
-  useOffice.getState().patchAgent(agentId, { walking: true })
+  const gen = generation.get(agentId) ?? 0
+  useOffice.getState().patchAgent(agentId, { walking: true, pace })
   try {
     for (const step of path.slice(1)) {
       while (!useOffice.getState().playing) await sleep(120)
-      await sleep(STEP_MS / useOffice.getState().speed)
+      await sleep(PACE[pace] / useOffice.getState().speed)
+      if ((generation.get(agentId) ?? 0) !== gen) return     // interrupted (work arrived): stop where we are
       useOffice.getState().patchAgent(agentId, { pos: step })
     }
   } finally {
@@ -60,6 +65,12 @@ export const isBusy = (agentId: string) => running.has(agentId) || (queues.get(a
 
 export const setCarrying = (agentId: string, carrying: boolean) =>
   useOffice.getState().patchAgent(agentId, { carrying })
+
+/** Drop everything this agent was about to do and stop its current walk (M11: a break ends when work arrives). */
+export function cancel(agentId: string) {
+  queues.get(agentId)?.splice(0)
+  generation.set(agentId, (generation.get(agentId) ?? 0) + 1)
+}
 
 /** Clear queues (used when the demo resets the office). */
 export function resetMovement() {

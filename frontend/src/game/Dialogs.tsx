@@ -12,6 +12,13 @@ import { IntelDialog } from './dialogs/Intel'
 import { ProgramPlanDialog } from './dialogs/ProgramPlan'
 import { BroadcastStudio } from './dialogs/BroadcastStudio'
 import { DesignStudioDialog } from './dialogs/DesignStudio'
+import { RegionReportDialog } from './dialogs/RegionReport'
+import { RoadmapDialog } from './dialogs/Roadmap'
+import { TeamChatDialog } from './dialogs/TeamChat'
+import { ResetDemoDialog } from './dialogs/ResetDemo'
+import { SettingsDialog } from './dialogs/Settings'
+import { AutoScheduleDialog } from './dialogs/AutoSchedule'
+import { StrategyBoard } from './dialogs/StrategyBoard'
 import { OFFICE_MODE } from '../services/officeClient'
 import type { CampaignDraft, ScrapeFinding, PdcaResult } from './types'
 import { cn } from '@/lib/utils'
@@ -21,6 +28,7 @@ export function Dialogs() {
   const dialog = useOffice(s => s.dialog)
   const setDialog = useOffice(s => s.setDialog)
   const close = () => setDialog({ kind: null })
+  const oldWaiting = useOffice(s => s.campaigns.some(c => c.status === 'PAUSED_FOR_HUMAN_VALIDATION'))
 
   return (
     <AnimatePresence>
@@ -28,24 +36,33 @@ export function Dialogs() {
         <motion.div className="dialog-backdrop"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           onClick={close}>
-          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', ...(OFFICE_MODE === 'bridge' ? ['strategy', 'plan-queue', 'design', 'broadcast'] : [])].includes(dialog.kind ?? '') && 'wide')}
+          <motion.div className={cn('dialog-frame pixel-frame', ['data-api', 'data-log', 'radar', 'warroom', 'approval', 'trigger', 'intel', 'region-report', 'roadmap', 'team-chat', 'settings', ...(OFFICE_MODE === 'bridge' ? ['strategy', 'plan-queue', 'design', 'broadcast', 'calendar'] : [])].includes(dialog.kind ?? '') && 'wide')}
             initial={{ scale: 0.9, y: 20, opacity: 0 }} animate={{ scale: 1, y: 0, opacity: 1 }} exit={{ scale: 0.92, y: 10, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             onClick={e => e.stopPropagation()}>
             <button className="dialog-close" onClick={close} aria-label="Tutup">✕</button>
-            {dialog.kind === 'approval' && <ApprovalDialog campaignId={dialog.campaignId} onClose={close} />}
+            {/* M8: the Bos desk holds the region reports (Laporan Wilayah); the old per-campaign signature sheet is
+                only shown when an old-flow campaign is really waiting, or outside the bridge */}
+            {dialog.kind === 'approval' && (OFFICE_MODE === 'bridge' && !oldWaiting
+              ? <RegionReportDialog />
+              : <ApprovalDialog campaignId={dialog.campaignId} onClose={close} />)}
             {dialog.kind === 'character' && <CharacterDialog agentId={dialog.agentId!} />}
             {dialog.kind === 'data-api' && <DataCenterDialog initialTab={dialog.tab ?? 'api'} />}
             {dialog.kind === 'data-log' && <DataCenterDialog initialTab="log" />}
-            {dialog.kind === 'calendar' && <CalendarDialog />}
+            {dialog.kind === 'calendar' && (OFFICE_MODE === 'bridge' ? <RoadmapDialog /> : <CalendarDialog />)}
+            {dialog.kind === 'roadmap' && <RoadmapDialog />}
+            {dialog.kind === 'team-chat' && <TeamChatDialog />}
+            {dialog.kind === 'reset' && <ResetDemoDialog />}
+            {dialog.kind === 'settings' && <SettingsDialog />}
             {dialog.kind === 'strategy' && <StrategyDialog />}
             {dialog.kind === 'design' && <DesignStudioDialog />}
-            {dialog.kind === 'plan-queue' && (OFFICE_MODE === 'bridge' ? <ProgramPlanDialog initialView="queue" /> : <ApprovalDialog campaignId={dialog.campaignId} onClose={close} />)}
+            {dialog.kind === 'plan-queue' && (OFFICE_MODE === 'bridge' ? <RegionReportDialog /> : <ApprovalDialog campaignId={dialog.campaignId} onClose={close} />)}
+            {dialog.kind === 'region-report' && <RegionReportDialog casefileId={dialog.casefileId} />}
             {dialog.kind === 'margin' && <MarginDialog />}
             {dialog.kind === 'intel' && <IntelDialog />}
             {dialog.kind === 'broadcast' && <BroadcastDialog />}
-            {(dialog.kind === 'radar' || dialog.kind === 'warroom') && (OFFICE_MODE === 'bridge' ? <ProgramPlanDialog initialView="pdca" /> : <WarRoomDialog />)}
-            {dialog.kind === 'trigger' && <TriggerDialog />}
+            {(dialog.kind === 'radar' || dialog.kind === 'warroom') && (OFFICE_MODE === 'bridge' ? <StrategyBoard initial="program" /> : <WarRoomDialog />)}
+            {dialog.kind === 'trigger' && (OFFICE_MODE === 'bridge' ? <AutoScheduleDialog /> : <TriggerDialog />)}
           </motion.div>
         </motion.div>
       )}
@@ -60,7 +77,7 @@ function DialogTitle({ children, icon }: { children: React.ReactNode; icon: stri
 /* ---------------- Strategy board ---------------- */
 function StrategyDialog() {
   const view = useOffice(s => s.dialog.view)
-  if (OFFICE_MODE === 'bridge') return <ProgramPlanDialog manual={<ManualCampaignForm embedded />} initialView={view} />
+  if (OFFICE_MODE === 'bridge') return <StrategyBoard initial={view === 'problems' ? 'sinyal' : 'kerja'} />
   return <ManualCampaignForm />
 }
 

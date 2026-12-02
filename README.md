@@ -57,7 +57,7 @@ python -m uvicorn bridge.app:app --port 8090
 ```
 
 Bridge adalah satu-satunya backend yang dilihat browser: state machine 9 tahap, SQLite, approval gate,
-dan klien Hermes (`/v1/runs` + SSE). Detail: `bridge/app.py` dan `PLAN-VIRTUAL-OFFICE-3D.md` §3 & M1.
+dan klien Hermes (`/v1/runs` + SSE). Detail: `bridge/app.py` dan `docs/PLAN-VIRTUAL-OFFICE-3D.md` §3 & M1.
 
 ### 3. Start Frontend
 
@@ -86,7 +86,7 @@ cd frontend && npx vitest run
 docker compose up --build
 ```
 
-Lihat `PLAN-VIRTUAL-OFFICE-3D.md` (bagian M0–M5) untuk status lengkap tiap milestone.
+Lihat `docs/PLAN-VIRTUAL-OFFICE-3D.md` (bagian M0–M5) untuk status lengkap tiap milestone.
 
 **Dokumentasi:** [Panduan deploy VPS/server](docs/DEPLOYMENT.md) · [Panduan pengguna](docs/USER_GUIDE.md)
 
@@ -103,35 +103,19 @@ Lihat `PLAN-VIRTUAL-OFFICE-3D.md` (bagian M0–M5) untuk status lengkap tiap mil
 
 ```
 leadngrow/
-├── hermes-profile/           # Hermes profile `leadngrow`
-│   ├── config.yaml           # Model, tools, memory, proxy, skills
-│   ├── .env.example          # Template environment variables
-│   └── skills/               # Custom skills untuk 9 tahap
-│       ├── ingest-api/       # REST API connector (WMS, POS, GoFood)
-│       ├── parse-file/       # Excel/CSV/PDF/Image parser
-│       ├── calc-margin/      # Financial feasibility engine
-│       ├── generate-campaign/# Strategy generation
-│       ├── approval-gate/    # Human-in-the-loop gate
-│       ├── trigger-engine/   # Time/Inventory/Data-inflow triggers
-│       ├── scraper/          # Competitor, social, GoFood scraping
-│       └── pdca-metrics/     # PDCA calculation
-│
-├── frontend/                 # React + Vite + TS + Tailwind
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── KanbanBoard/      # Drag-drop 7 kolom
-│   │   │   ├── DataIngestionHub/ # API config + File upload
-│   │   │   ├── ApprovalGate/     # Stage 6 decision UI
-│   │   │   ├── PDCADashboard/    # Metrics & Plan vs Actual
-│   │   │   ├── SimulationMode/   # Split-screen agent animation
-│   │   │   └── Layout/           # Sidebar navigation
-│   │   ├── services/
-│   │   │   ├── hermesClient.ts   # OpenAI-compat API client
-│   │   │   └── dummyData.ts      # LocalStorage dummy data
-│   │   └── types/index.ts        # TypeScript interfaces
-│   └── package.json
-│
-├── PHASES.md                 # Development roadmap (4 phases)
+├── bridge/                   # FastAPI bridge: pipeline agent, arsip data, riset, program, Lemari Pengaturan
+│   ├── app.py                # semua endpoint /bridge/* + websocket
+│   ├── control.py            # pengaturan kredensial, gateway & model tiap agent (Ruang Bos)
+│   ├── tests/                # unittest (python -m unittest discover -s bridge/tests -t .)
+│   └── data/                 # database SQLite, unggahan, materi (tidak masuk git)
+├── frontend/                 # kantor virtual 3D (React + three.js + Zustand + Vite)
+│   └── src/
+│       ├── game/             # peta, store, perilaku agent, dialog/panel
+│       ├── game3d/           # adegan 3D: ruangan, furnitur, agent, barista
+│       └── services/         # klien bridge (officeClient) & Hermes (mode mock)
+├── hermes-profile/           # profil Hermes leadngrow: config, plugin & skills
+├── docs/                     # PRD, rencana, spesifikasi M6/M7, panduan pengguna & deployment
+├── docker-compose.yml
 └── README.md
 ```
 
@@ -144,7 +128,7 @@ leadngrow/
 | **3** | External Triggers & Integrations (Scraper, social APIs, triggers) | 5-6 minggu |
 | **4** | Production Hardening (Auth, real APIs, Docker, CI/CD) | 7-8 minggu |
 
-Lihat `PHASES.md` untuk detail lengkap.
+Lihat `docs/PHASES.md` untuk detail lengkap.
 
 ## Tech Stack
 

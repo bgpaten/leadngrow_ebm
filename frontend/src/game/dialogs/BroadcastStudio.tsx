@@ -26,18 +26,15 @@ export function BroadcastStudio() {
   const preparing = useOffice(s => (s.programs?.programs ?? []).filter(p => p.execution?.status === 'menyiapkan').length)
   return (
     <div className="dialog-body broadcast-studio">
-      <h2 className="dialog-title"><span>📣</span> STUDIO SIARAN · Tahap 8</h2>
-      <div className="bc-head">
-        {CH.map(c => {
-          const r = posting?.[c.id]
-          return <span key={c.id} className={cn('badge', r?.ready ? 'badge-success' : 'sev-info')} title={r?.why ?? 'API posting belum terhubung'}>
-            {c.icon} {c.label}: {r?.ready ? 'API siap' : 'API belum terhubung'}</span>
-        })}
-      </div>
-      <p className="muted">Gambar & caption dibuat Desainer saat program dipilih. Selama API posting belum terhubung: <b>unduh gambar → salin caption →
-        posting dari akun resmi → tandai "sudah diposting"</b>. Begitu API tersambung, tombol <b>Posting</b> langsung aktif.</p>
-      {preparing > 0 && <p className="muted">⏳ {preparing} program sedang disiapkan agent — materinya muncul di sini.</p>}
-      {list.length === 0 && <p className="muted">Belum ada materi. Pilih program di Analis → Masalah & usulan; Desainer membuat gambar per sosmed di sini.</p>}
+      <h2 className="dialog-title">Studio Siaran</h2>
+      <p className="dialog-lead">Gambar dan caption program yang sudah di-ACC, siap diposting per kanal.
+        {(() => {
+          const auto = CH.filter(c => posting?.[c.id]?.ready).map(c => c.label)
+          return auto.length ? ` Posting otomatis aktif untuk ${auto.join(', ')}; kanal lain: unduh gambar, salin caption, posting, lalu tandai sudah diposting.`
+            : ' Posting otomatis belum tersambung: unduh gambar, salin caption, posting dari akun resmi, lalu tandai sudah diposting.'
+        })()}</p>
+      {preparing > 0 && <p className="muted">{preparing} program sedang disiapkan tim; materinya muncul di sini.</p>}
+      {list.length === 0 && <p className="empty-note">Belum ada materi. Materi muncul di sini setelah Anda ACC program di Baki Bos.</p>}
       {list.map(p => <ProgramPosts key={p.id} p={p} posting={posting} />)}
     </div>
   )
@@ -57,9 +54,9 @@ function ProgramPosts({ p, posting }: { p: ProgramItem; posting?: Record<string,
       <div className="bc-head">
         <b>{p.title}</b><small className="muted">{p.start} – {p.end} · {p.problemTitle}</small>
         <small className="push-right">{done}/{CH.length} kanal terposting</small>
-        <button className="pixel-btn small" disabled={!isBos || !!busy} onClick={() => act('regen', () => officeClient.regenMaterials(p.id))}>↻ Susun ulang</button>
+        <button className="pixel-btn small" disabled={!isBos || !!busy} onClick={() => act('regen', () => officeClient.regenMaterials(p.id))}>Buat ulang materi</button>
       </div>
-      <small className="muted">Teks: {m.copy?.source} · {m.picture} · {m.style}</small>
+
       <div className="bc-channels">
         {CH.map(c => {
           const post = m.posts?.[c.id]
@@ -73,13 +70,13 @@ function ProgramPosts({ p, posting }: { p: ProgramItem; posting?: Record<string,
                 <a key={a.id} href={a.url} target="_blank" rel="noreferrer" title={`${a.label} · ${a.width}×${a.height}`}><img src={a.url} alt={a.label} /></a>))}</div>
               <textarea className="pixel-input bc-caption" value={cap} onChange={e => setEdit({ ...edit, [c.id]: e.target.value })} />
               <div className="bc-actions">
-                <button className="pixel-btn small" onClick={() => { void navigator.clipboard?.writeText(cap); setCopied(c.id); setTimeout(() => setCopied(''), 1500) }}>{copied === c.id ? '✓ tersalin' : '⧉ Caption'}</button>
-                {imgs.map(a => <a key={a.id} className="pixel-btn small" href={`${a.url}&dl=1`} download>⬇ {a.label.split(' · ')[1] ?? 'gambar'}</a>)}
+                <button className="pixel-btn small" onClick={() => { void navigator.clipboard?.writeText(cap); setCopied(c.id); setTimeout(() => setCopied(''), 1500) }}>{copied === c.id ? 'Tersalin' : 'Salin caption'}</button>
+                {imgs.map(a => <a key={a.id} className="pixel-btn small" href={`${a.url}&dl=1`} download>Unduh {a.label.split(' · ')[1] ?? 'gambar'}</a>)}
               </div>
               <div className="bc-actions">
                 <button className="pixel-btn small primary" disabled={!isBos || !ready || !!busy || post?.status === 'terposting'}
                   title={ready ? 'posting sekarang' : posting?.[c.id]?.why ?? 'API posting belum terhubung'}
-                  onClick={() => act(c.id, () => officeClient.postMaterial(p.id, c.id, 'post', cap))}>{busy === c.id ? '⏳' : '🚀 Posting'}</button>
+                  onClick={() => act(c.id, () => officeClient.postMaterial(p.id, c.id, 'post', cap))}>{busy === c.id ? '…' : 'Posting'}</button>
                 {post?.status === 'draf' || post?.status === 'error'
                   ? <button className="pixel-btn small" disabled={!isBos || !!busy} onClick={() => act(c.id, () => officeClient.postMaterial(p.id, c.id, 'manual'))}>✓ Sudah diposting manual</button>
                   : <button className="pixel-btn small" disabled={!isBos || !!busy} onClick={() => act(c.id, () => officeClient.postMaterial(p.id, c.id, 'reset'))}>↺ Batal tanda</button>}
@@ -102,8 +99,8 @@ export function ProgramMaterialsGallery() {
   if (!list.length) return null
   return (
     <>
-      <h4 className="section-title">Materi program terpilih ({list.length})</h4>
-      <p className="muted">Bahan cetak dipasang di resto (ikut di laporan PDF program); gambar sosmed diposting dari Studio Siaran.</p>
+      <h4 className="section-title">Materi program yang sudah di-ACC ({list.length})</h4>
+      <p className="muted">Bahan cetak untuk dipasang di resto; gambar sosmed diposting dari Studio Siaran.</p>
       {list.map(p => {
         const m = p.materials!
         const printed = (m.assets ?? []).filter(a => a.group === 'cetak')

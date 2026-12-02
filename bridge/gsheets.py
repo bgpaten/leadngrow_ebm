@@ -327,6 +327,8 @@ class GoogleSync:
         t0, calls0 = time.time(), self.reader.calls
         res: dict[str, Any] = {"at": t0, "reason": reason, "rekap": {}, "read": 0, "skipped": 0, "failed": 0,
                                "rows": {}, "warnings": []}
+        if self.pipeline:
+            self.pipeline.hold("data", "gsheet_sync")      # Data stays at work for the whole pull
         await self._agent("working", "gsheet_sync")
         await self._step("rekap", "Membaca file rekap")
         try:
@@ -393,7 +395,10 @@ class GoogleSync:
             self.running = False
             self.progress = None
             self.store.set_setting("googleSyncLast", res)
-            await self._agent("idle", None)
+            if self.pipeline:
+                await self.pipeline.release("data")
+            else:
+                await self._agent("idle", None)
             await self.emit({"type": "google.sync", "running": False, "state": self.state()})
         return res
 
@@ -403,7 +408,7 @@ class GoogleSync:
             q = lambda sql: self.store._conn.execute(sql).fetchall()  # noqa: E731
             try:
                 kinds = dict(q("SELECT kind, COUNT(*) FROM problem WHERE status='aktif' GROUP BY kind"))
-                programs = q("SELECT COUNT(*) FROM program WHERE status='usulan'")[0][0]
+                programs = q("SELECT COUNT(*) FROM program WHERE status IN ('usulan', 'diajukan')")[0][0]
             except Exception:  # noqa: BLE001 — tables not created in this process
                 kinds, programs = {}, 0
         from .analyst import KIND_LABEL

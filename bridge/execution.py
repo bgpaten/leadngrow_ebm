@@ -203,7 +203,9 @@ class Executor:
             await self.emit({"type": "agent.task", "agentId": agent, "state": "working", "campaignId": prog_id, "tool": "siapkan_program"})
             await self.emit({"type": "agent.message", "agentId": agent, "text": speech})
             await asyncio.sleep(self.delay)
-            if agent == "desainer" and self.materials:
+            if agent == "desainer" and (prog.get("materials") or {}).get("status") == "siap":
+                mat = prog["materials"]          # M8: made before the Bos saw the report — reuse, do not redraw
+            elif agent == "desainer" and self.materials:
                 try:
                     mat = await self.materials.make(prog_id)
                 except Exception:  # noqa: BLE001 — a failed picture must not stop the preparation

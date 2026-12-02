@@ -213,6 +213,11 @@ class Programs:
             return ["promo_paket", "kampanye_lokal", "aktivasi_online"]
         if k == "stok_menumpuk":
             return ["penghabis_stok", "transfer_stok"]      # sell it through a package, or move it where it is used
+        if k == "usulan_chat":                             # M10: an idea from Tanya Tim — Strategi shapes it, catalog = backup
+            return ["promo_paket", "kampanye_lokal", "aktivasi_online", "event_lokal"]
+        if k == "peluang_momen":                           # M9: ride the moment (Natal in Manado, Ramadan elsewhere…)
+            return (["promo_paket", "aktivasi_online", "event_lokal"] if e.get("objective") != "bonding"
+                    else ["promo_paket", "event_lokal", "aktivasi_online"])
         return []
 
     def build(self, p: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -235,7 +240,7 @@ class Programs:
             base = e.get("currentDaily") or 0
         elif p["kind"] == "produk_baru":
             base = e.get("regionDaily") or 0
-        elif p["kind"] == "ancaman_kompetitor":
+        elif p["kind"] in ("ancaman_kompetitor", "peluang_momen", "usulan_chat"):
             base = self._region_daily(p.get("region"))
         else:
             base = e.get("avgDaily") or 0
@@ -371,6 +376,17 @@ class Programs:
                 extra_omset = ref * up / 100 * days
                 assumptions = [a for a in assumptions if not a["text"].startswith("Kenaikan")]
                 assumptions.append({"text": f"Kenaikan rata-rata {up:g}% selama {days} hari (hasil program sejenis)", "source": up_src})
+        if p["kind"] == "peluang_momen" and e.get("date"):   # the program runs on the moment itself, not "as soon as possible"
+            m0 = date.fromisoformat(e["date"])
+            if m0 > start:
+                start = m0
+            mdays = max(1, int(e.get("days") or days))
+            if kind != "event_lokal":
+                extra_omset = extra_omset / days * mdays if days else extra_omset
+                days = mdays
+            assumptions.append({"text": f"Momen {e.get('moment')} {e['date']} ({mdays} hari)"
+                                        + (f"; kekuatan di {p.get('region')} ×{e['factor']['value']:g}" if (e.get('factor') or {}).get('value', 1) != 1 else ""),
+                                "source": (e.get("factor") or {}).get("source") or "kalender umum"})
         extra_gp = extra_omset * max(0.0, margin) / 100
         total_cost = sum(c["total"] for c in cost)
         benefit = extra_gp + saving
@@ -452,6 +468,13 @@ class Programs:
             return {"metric": "capaian poin", "baseline": e.get("score"), "target": sehat,
                     "text": f"capaian ≥ {sehat:g}% (SEHAT) dari {e.get('score', 0):g}%; sisi yang dikejar: "
                             + "; ".join(f"{s['label']} {s['standard']}" for s in bad)}
+        if k == "usulan_chat":
+            return {"metric": "omset per hari", "baseline": round(base), "target": round(base * 1.1),
+                    "text": f"omset wilayah naik ≥10% selama program ({rp(base)} → {rp(base * 1.1)}/hari)"}
+        if k == "peluang_momen":
+            up = 10.0 * max(0.5, min(2.0, (e.get("factor") or {}).get("value") or 1.0))
+            return {"metric": "omset per hari", "baseline": round(base), "target": round(base * (1 + up / 100)),
+                    "text": f"omset wilayah naik ≥{up:g}% selama {e.get('moment')} ({rp(base)} → {rp(base * (1 + up / 100))}/hari)"}
         if k == "stok_menumpuk":
             return {"metric": "hari persediaan", "baseline": None, "target": e.get("limitDays"),
                     "text": f"persediaan ≤ {e.get('limitDays')} hari dan tidak ada yang kedaluwarsa"}

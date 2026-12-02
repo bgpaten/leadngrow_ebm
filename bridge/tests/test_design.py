@@ -38,7 +38,7 @@ class FakeHermes:
         self.image_ok = image_ok
         self.calls: list[str] = []
 
-    async def run(self, prompt, instructions="", on_event=None, session_id=None):
+    async def run(self, prompt, instructions="", on_event=None, session_id=None, agent=None):
         self.calls.append(prompt)
         if "image_generate" in prompt:
             if not self.image_ok:

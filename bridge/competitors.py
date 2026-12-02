@@ -58,6 +58,7 @@ class Competitors:
         self.pipeline = pipeline
         self.today: Callable[[], date] = date.today
         self.tasks: dict[str, asyncio.Task] = {}
+        self.verify: Any = None          # websearch.alive — drops findings whose page is gone (404 / dead host)
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
 
@@ -168,7 +169,7 @@ class Competitors:
         runs = self.runs()
         run = {"at": time.time(), "reason": reason, "status": "berjalan"}
         if not self.hermes.enabled:
-            run.update(status="tidak tersedia", error="Hermes (mesin AI) mati — riset web butuh Hermes")
+            run.update(status="tidak tersedia", error="riset web belum tersedia — butuh model yang bisa mencari di internet")
             runs[region] = run
             self.store.set_setting("competitorRuns", runs)
             await self.emit({"type": "competitors.updated", "competitors": self.state()})
@@ -183,7 +184,7 @@ class Competitors:
                   "Untuk setiap kompetitor: promo/program/paket/harga/menu baru yang sedang berjalan (≤ 60 hari) di kota tersebut "
                   "atau nasional, dan produk D'Besto mana yang disaingi.")
         try:
-            out = await self.hermes.run(prompt, INSTRUCTIONS)
+            out = await self.hermes.run(prompt, INSTRUCTIONS, agent="scout")
         except HermesError as exc:
             run.update(status="gagal", error=str(exc)[:200])
             runs[region] = run
@@ -212,6 +213,11 @@ class Competitors:
             rows.append((region, str(f["competitor"])[:80], str(f.get("item") or "")[:160], price,
                          (str(f["promo"])[:240] if f.get("promo") else None), str(f.get("kind") or "lainnya")[:30],
                          ours, url[:400], d, time.time(), run_id))
+        if self.verify and rows:
+            ok = await self.verify([r[7] for r in rows])
+            gone = [r for r in rows if ok.get(r[7]) is False]
+            dropped += len(gone)
+            rows = [r for r in rows if ok.get(r[7]) is not False]
         with self.store._lock, self.store._conn:
             self.store._conn.executemany("INSERT INTO competitor_watch VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows[:15])
         new = [str(c.get("name"))[:60] for c in data.get("competitors") or []

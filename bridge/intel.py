@@ -62,7 +62,7 @@ class Intel:
             today = datetime.now(timezone(timedelta(hours=7))).date().isoformat()
             out = await self.hermes.run(f"Hari ini {today}. Cari situasi pasar & promo kompetitor untuk: {query}. "
                                         "Hanya 30–60 hari terakhir.",
-                                        INSTRUCTIONS, on_event)
+                                        INSTRUCTIONS, on_event, agent="scout")
         finally:
             await self.emit({"type": "agent.task", "agentId": "scout", "state": "idle", "campaignId": None,
                              "tool": None, "roomKey": "intel"})

@@ -130,6 +130,7 @@ class TimeAndIatTest(unittest.IsolatedAsyncioTestCase):
         self.p = Pipeline(self.s, self.store, Hermes("", "", enabled=False), self.rec)
         self.clock = datetime(2026, 12, 20, 10, 0, tzinfo=WIB)
         self.t = Triggers(self.store, self.p, self.rec, now=lambda: self.clock)
+        self.store.set_setting("triggerRules", {"time": {"enabled": True}})   # off by default since M9 (Kalender lane)
 
     async def asyncTearDown(self) -> None:
         await self.p.shutdown()

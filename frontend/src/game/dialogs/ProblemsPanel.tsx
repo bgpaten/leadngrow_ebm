@@ -197,7 +197,7 @@ function ProblemBrowser({ all, f, setF }: { all: Problem[]; f: Filters; setF: (f
   )
 }
 
-function Settings({ isBos }: { isBos: boolean }) {
+export function Settings({ isBos }: { isBos: boolean }) {
   const an = useOffice(s => s.analyst)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)

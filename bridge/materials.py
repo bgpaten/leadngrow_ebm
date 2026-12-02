@@ -303,14 +303,21 @@ class Materials:
                 hero = await self._hero(prog, f, style, out)
             if hero.get("file") and (out / hero["file"]).exists():
                 hero_img = Image.open(out / hero["file"])
+            words = " ".join([prog.get("title") or "", prog.get("idea") or "", *(prog.get("actions") or [])])
+            if hero_img is None and self.design:                 # no AI picture: the company's own product photo
+                pa = self.design.pick("produk", words)
+                p = self.design.asset_file(pa["file"]) if pa else None
+                if p:
+                    hero_img = Image.open(p)
+                    hero = {**hero, "asset": pa["id"], "assetLabel": pa["label"]}
             logo = None
             if self.design:
                 lr = next((r for r in self.design.refs() if r["designRole"] == "logo"), None)
-                if lr:
-                    try:
-                        logo = Image.open(lr["path"])
-                    except OSError:
-                        logo = None
+                la = self.design.asset_file(self.design.pick("logo")["file"]) if not lr and self.design.pick("logo") else None
+                try:
+                    logo = Image.open(lr["path"]) if lr else Image.open(la) if la else None
+                except OSError:
+                    logo = None
             v = int(time.time())
             assets: list[dict[str, Any]] = []
 
@@ -335,7 +342,8 @@ class Materials:
                     posts[ch] = p
             mat = {"status": "siap", "at": time.time(), "copy": {k: copy.get(k) for k in ("headline", "tagline", "offer", "cta", "source")},
                    "style": "gaya perusahaan (Studio Desain)" if learned else "warna default D'Besto — unggah contoh desain di Studio Desain",
-                   "picture": "foto AI" if hero_img is not None else f"layout tanpa foto AI ({hero.get('error') or 'penyedia gambar belum diatur'})",
+                   "picture": (f"foto produk dari contoh desain ({hero['assetLabel']})" if hero.get("asset") else "foto AI")
+                   if hero_img is not None else f"layout tanpa foto ({hero.get('error') or 'penyedia gambar belum diatur'})",
                    "hero": hero, "assets": assets, "posts": posts}
             await self._save(prog_id, mat)
             return mat
@@ -353,7 +361,7 @@ class Materials:
                  "\"cta\": \"≤ 5 kata\", \"captions\": {\"instagram\": \"…dengan 3-5 hashtag\", \"facebook\": \"…\", "
                  "\"tiktok\": \"≤ 150 karakter + hashtag\", \"whatsapp\": \"pesan siaran singkat & ramah\"}}.")
         try:
-            data = extract_json(await self.hermes.run(prompt, instr)) or {}
+            data = extract_json(await self.hermes.run(prompt, instr, agent="poster")) or {}
         except HermesError as exc:
             log.info("copy fallback: %s", exc)
             return base
@@ -417,7 +425,7 @@ class Materials:
     async def _hermes_image(self, prompt: str) -> bytes | None:
         out = await self.hermes.run(f"Buat gambar dengan image_generate. aspect_ratio: square. Prompt: {prompt}",
                                     "Panggil tool image_generate tepat sekali. Balas HANYA JSON {\"image\": \"url\", \"error\": null} "
-                                    "atau {\"image\": null, \"error\": \"alasan\"}.")
+                                    "atau {\"image\": null, \"error\": \"alasan\"}.", agent="desainer")
         data = extract_json(out) or {}
         ref = str(data.get("image") or "")
         if ref.startswith("data:image/"):

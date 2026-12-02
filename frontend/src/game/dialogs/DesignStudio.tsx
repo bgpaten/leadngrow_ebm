@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useOffice } from '../store'
 import { officeClient, OFFICE_MODE } from '@/services/officeClient'
 import type { PlanCampaign } from '../types'
@@ -9,11 +9,12 @@ import { ProgramMaterialsGallery } from './BroadcastStudio'
 
 export function DesignStudioDialog() {
   const design = useOffice(s => s.design)
-  const plans = useOffice(s => s.plans)
+  const programs = useOffice(s => s.programs?.programs)
+  const setDialog = useOffice(s => s.setDialog)
   const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const fileRef = useRef<HTMLInputElement>(null)
+  const desainer = useOffice(s => s.agents.find(a => a.id === 'desainer'))
   const run = (label: string, fn: () => Promise<unknown>) => {
     setBusy(label); setError('')
     fn().catch(e => setError((e as Error).message)).finally(() => setBusy(''))
@@ -24,43 +25,33 @@ export function DesignStudioDialog() {
   }
   const style = design?.style
   const refs = design?.refs ?? []
-  const campaigns: PlanCampaign[] = plans.flatMap(p => p.campaigns).filter(c => c.design)
-    .sort((a, b) => a.actionDate.localeCompare(b.actionDate))
-  const upload = (files: FileList | null) => {
-    if (!files?.length) return
-    run('upload', async () => {
-      for (const f of Array.from(files)) await officeClient.uploadDesignRef(f)
-    })
-  }
+  const drafts = (programs ?? []).filter(p => p.status === 'diajukan' && p.materials?.status === 'siap')
+  const learning = desainer?.state === 'working' || desainer?.state === 'thinking'
+  const openData = () => setDialog({ kind: 'data-api', tab: 'file' })
   return (
     <div className="dialog-body design-studio">
-      <h2 className="dialog-title"><span>🎨</span> STUDIO DESAIN · Tahap 7</h2>
-      <p className="muted" style={{ marginTop: 0 }}>Desainer meniru gaya desain perusahaan dari contoh di arsip (warna diukur dari gambar, tipografi &amp;
-        komposisi dibaca AI). Banner feed 1:1 dan story 9:16 dibuat untuk kampanye yang sampai ke Bos. Teks, harga, dan tanggal
-        selalu dari data — gambar AI hanya untuk foto/ilustrasi.</p>
+      <h2 className="dialog-title">Studio Desain</h2>
+      <p className="dialog-lead">Desainer meniru gaya desain perusahaan dari gambar yang Anda masukkan di Pusat Data, lalu membuat gambar
+        untuk setiap program sebelum diajukan ke Bos. Teks, harga, dan tanggal selalu dari data.</p>
 
-      <h4 className="section-title">Referensi desain perusahaan ({refs.length})</h4>
-      <div className="ref-grid">
-        {refs.map(r => (
-          <div key={r.id} className="ref-card">
-            <img src={`/bridge/design/refs/${encodeURIComponent(r.id)}`} alt={r.name} />
-            <small title={r.name}>{r.name}</small>
-            <select className="pixel-input" value={r.role ?? ''} disabled={!isBos || !!busy}
-              onChange={e => run('role', () => officeClient.setDesignRole(r.id, (e.target.value || null) as 'contoh' | 'logo' | null))}>
-              <option value="contoh">Contoh desain</option><option value="logo">Logo</option><option value="">Bukan referensi</option>
-            </select>
-          </div>
-        ))}
-        <button className="ref-card add" disabled={!!busy} onClick={() => fileRef.current?.click()}>
-          {busy === 'upload' ? '⏳ Mengunggah…' : '＋ Unggah contoh desain / logo'}
-          <small>PNG/JPG/WEBP ≤ 5 MB · nama berisi "logo" otomatis jadi logo</small>
-        </button>
-        <input ref={fileRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple hidden onChange={e => { upload(e.target.files); e.target.value = '' }} />
-      </div>
+      <h4 className="section-title">Contoh desain & logo dari Pusat Data ({refs.length})</h4>
+      {refs.length === 0
+        ? <p className="muted">Belum ada gambar. Masukkan flyer, poster, menu, atau logo di <button className="link-btn" onClick={openData}>Pusat Data</button> —
+            Desainer langsung mempelajarinya.</p>
+        : <div className="ref-grid">
+            {refs.map(r => (
+              <div key={r.id} className="ref-card">
+                <img src={`/bridge/design/refs/${encodeURIComponent(r.id)}`} alt={r.name} />
+                <small title={r.name}>{r.role === 'logo' ? 'Logo' : 'Contoh desain'}</small>
+              </div>
+            ))}
+          </div>}
+      <p className="muted small">Tambah, ganti peran, atau hapus gambar di <button className="link-btn" onClick={openData}>Pusat Data → Google Sheets & berkas</button>.</p>
       {error && <p className="text-red-400">⚠ {error}</p>}
 
       <h4 className="section-title">Gaya yang dipelajari</h4>
-      {!style?.at ? <p className="muted">Belum dipelajari — unggah minimal satu contoh desain promo.</p>
+      {learning && <p className="muted">⏳ Desainer sedang {desainer?.tool === 'asset_extract' ? 'memotong logo & foto produk' : 'mempelajari gaya'} dari contoh… (±1 menit per gambar)</p>}
+      {!style?.at ? <p className="muted">{refs.length ? 'Sedang/akan dipelajari otomatis.' : 'Belum dipelajari — masukkan gambar contoh di Pusat Data.'}</p>
         : !style.ok ? <p className="muted">⚠ {style.reason}</p> : (
           <div className="style-box">
             <div className="swatches">{(style.palette ?? []).map(p => (
@@ -76,14 +67,22 @@ export function DesignStudioDialog() {
             <small className="muted">Sumber: {style.source} · {new Date(style.at * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</small>
           </div>
         )}
-      <button className="pixel-btn small" disabled={!isBos || !!busy || refs.length === 0} onClick={() => run('learn', officeClient.learnDesign)}>
-        {busy === 'learn' ? '⏳ Mempelajari…' : '↻ Pelajari ulang gaya'}</button>
+      <button className="pixel-btn small" disabled={!isBos || !!busy || learning || refs.length === 0} onClick={() => run('learn', officeClient.learnDesign)}>
+        {learning ? 'Sedang dipelajari…' : 'Pelajari ulang gaya'}</button>
+
+      <DesignAssets />
+
+      {drafts.length > 0 && <>
+        <h4 className="section-title">Draf untuk laporan wilayah ({drafts.length}) · menunggu ACC</h4>
+        <div className="mat-strip">{drafts.map(p => {
+          const img = p.materials?.assets?.find(a => a.id === 'ig_feed') ?? p.materials?.assets?.[0]
+          return img ? <button key={p.id} className="draft-thumb" title={p.title} onClick={() => setDialog({ kind: 'region-report', casefileId: p.casefileId })}>
+            <img src={img.url} alt={p.title} /><small>{p.title}</small></button> : null
+        })}</div>
+      </>}
 
       <ProgramMaterialsGallery />
 
-      <h4 className="section-title">Banner kampanye ({campaigns.length})</h4>
-      {campaigns.length === 0 && <p className="muted">Banner dibuat otomatis saat kampanye Rencana Program sampai ke Bos (Finance lengkap).</p>}
-      {campaigns.map(c => <BannerRow key={c.id} c={c} />)}
     </div>
   )
 }
@@ -113,5 +112,44 @@ export function BannerRow({ c, compact = false }: { c: PlanCampaign; compact?: b
         </>
       )}
     </div>
+  )
+}
+
+/** Parts cut out of the example designs (logo, product photos…) — new materials use these instead of an empty layout. */
+function DesignAssets() {
+  const design = useOffice(s => s.design)
+  const isBos = useOffice(s => !s.session.authEnabled || s.session.user?.role === 'bos')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const assets = design?.assets ?? []
+  const types = design?.assetTypes ?? { logo: 'Logo', produk: 'Foto produk', maskot: 'Maskot / orang', elemen: 'Elemen grafis' }
+  const examples = (design?.refs ?? []).filter(r => r.role === 'contoh')
+  const run = (key: string, fn: () => Promise<unknown>) => { setBusy(key); setError(''); fn().catch(e => setError((e as Error).message)).finally(() => setBusy('')) }
+  return (
+    <>
+      <h4 className="section-title">Aset dari contoh desain ({assets.length})</h4>
+      <p className="muted">Desainer memotong logo, foto produk, dan elemen khas dari setiap contoh desain. Materi berikutnya memakai foto produk
+        dan logo ini bila tidak ada gambar AI.{design?.vision === false && ' Model vision belum diatur, jadi hanya file logo yang bisa dipakai.'}</p>
+      {assets.length === 0 && <p className="empty-note">Belum ada aset. Potongan dari gambar contoh di Pusat Data muncul di sini otomatis.</p>}
+      <div className="asset-grid">
+        {assets.map(a => (
+          <div key={a.id} className="asset-card">
+            <div className="asset-img"><img src={a.url} alt={a.label} /></div>
+            <b className="asset-label" title={a.label}>{a.label}</b>
+            <div className="card-row">
+              <small className="muted">{types[a.type] ?? a.type}</small>
+              {isBos && <button className="pixel-btn small ghost push-right" disabled={busy === a.id} title="Buang potongan yang salah"
+                onClick={() => run(a.id, () => officeClient.editDesignAsset(a.id, { delete: true }))}>Buang</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+      {examples.length > 0 && isBos && design?.vision !== false && (
+        <button className="pixel-btn small" disabled={!!busy}
+          onClick={() => run('recut', async () => { for (const r of examples) await officeClient.extractDesignRef(r.id) })}>
+          {busy === 'recut' ? 'Memotong ulang…' : 'Potong ulang semua contoh'}</button>
+      )}
+      {error && <p className="rr-error">{error}</p>}
+    </>
   )
 }

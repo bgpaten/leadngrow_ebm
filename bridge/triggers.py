@@ -30,7 +30,8 @@ POLL_SECONDS = {"hourly": 3600, "daily": 86400}
 
 DEFAULT_RULES: dict[str, Any] = {
     "inventory": {"enabled": True, "minDaysIdle": 45, "minStock": 100, "discountPct": 20, "objective": "reactivation"},
-    "time": {"enabled": True, "dayOfMonth": 20, "hour": 9, "minute": 0, "discountPct": 15,
+    # M8/M9: the Kalender lane prepares moment programs per region, so the old monthly campaign is off by default
+    "time": {"enabled": False, "dayOfMonth": 20, "hour": 9, "minute": 0, "discountPct": 15,
              "objective": "acquisition", "label": "Kampanye gajian (H-5)"},
     "polling": {"enabled": True},
 }

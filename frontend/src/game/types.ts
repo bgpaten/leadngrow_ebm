@@ -56,7 +56,15 @@ export interface Agent {
   carrying?: boolean
   /** True while the movement engine is stepping this agent along a path */
   walking?: boolean
+  /** M11: what the agent does on a break (set by game/leisure.ts) — cleared the moment work arrives */
+  activity?: AgentActivity | null
+  /** walking tempo: 'kerja' (a task) is brisk, 'santai' (a break) is a stroll */
+  pace?: 'kerja' | 'santai'
+  /** speech is a short status line (break, 'Balik kerja!'), not streamed agent text */
+  speechStatus?: boolean
 }
+export type LeisureKind = 'billiard' | 'pingpong' | 'cafe' | 'sofa' | 'chat' | 'stroll' | 'meeting'
+export interface AgentActivity { kind: LeisureKind; face: Point | null; seat?: Point; until: number; partner?: string; arrived?: boolean }
 
 export interface DataSource {
   id: string
@@ -126,6 +134,8 @@ export interface SourceRecord {
   status: 'untested' | 'connected' | 'error' | 'parsed' | 'needs_ocr' | 'extracting' | 'committed'
     | 'queued' | 'parsing' | 'paused' | 'cancelled' | 'duplicate' | 'design_ref'
   designRole?: 'contoh' | 'logo' | null
+  /** who set designRole: 'auto' (upload / vision model) or 'bos' (chosen by hand, never overwritten) */
+  designRoleBy?: string
   uploadedBy: string
   createdAt: number
   lastSync?: number
@@ -245,13 +255,17 @@ export interface CompetitorState {
 /** M7c programs */
 export interface ProgramItem {
   id: string; problemId: string; problemTitle: string; kind: string; kindLabel: string; title: string; region: string | null
-  status: 'usulan' | 'dipilih' | 'tidak dipilih' | 'ditolak' | 'kedaluwarsa' | 'berjalan' | 'melenceng' | 'tercapai' | 'tidak tercapai'
+  status: 'usulan' | 'disusun' | 'diajukan' | 'dipilih' | 'tidak dipilih' | 'ditolak' | 'kedaluwarsa' | 'berjalan' | 'melenceng' | 'tercapai' | 'tidak tercapai'
   rank: number; createdAt: number
+  /** M8 berkas wilayah */
+  casefileId?: string; problemIds?: string[]; freeform?: boolean; idea?: string; why?: string; theme?: string; outlets?: string[]
+  missingData?: string[]; alternatives?: { title: string; net: number }[]; replaces?: string; replacedBy?: string
+  revisions?: { decision: string; notes: string; by: string; at: number }[]
   tracking?: { progressPct?: number | null; actual?: number; target?: number; baseline?: number | null; unit?: string; dataTo?: string | null
     dataDays?: number; note?: string; final?: boolean; achieved?: boolean; at: number }
   goal: { metric: string; baseline: number | null; target: number | null; text: string }
   actions: string[]; start: string; end: string; durationDays: number
-  cost: { items: { item: string; qty: number; unitPrice: number; total: number; source: string }[]; total: number }
+  cost: { items: { item: string; qty: number; unitPrice: number | null; total: number; source: string; missing?: boolean }[]; total: number }
   projection: { baselineDaily: number; extraOmset: number; marginPct: number; extraGrossProfit: number; saving: number; benefit: number
     net: number; roiPct: number | null; breakEvenDays: number | null }
   feasible: boolean; flags: string[]; assumptions: { text: string; source: string }[]; competitors?: CompetitorFindingRow[]
@@ -260,6 +274,44 @@ export interface ProgramItem {
   execution?: ProgramExecution
   materials?: ProgramMaterials
 }
+/** M8 berkas wilayah: one report per region, prepared by the team before the Bos sees it */
+export interface CasefileSignal { id: string; kind: string; kindLabel?: string; title: string; summary: string; severity: string; impact?: number }
+export interface RegionProfileBrief {
+  status?: string; researched: boolean; religion?: string | null; religionNote?: string | null; bosNote?: string | null
+  payday?: { day: number; note: string } | null; facts: Record<string, string[]>
+  topMoments: { label: string; start: string; weight: number; factor: number; source: string; reason: string }[]; sources: string[]
+}
+export interface Casefile {
+  id: string; region: string; status: 'riset' | 'strategi' | 'desain' | 'menunggu_bos' | 'selesai'; stageLabel: string
+  createdAt: number; updatedAt: number; submittedAt?: number; decidedAt?: number; rounds: number
+  signals: CasefileSignal[]; watch: CasefileSignal[]; signalIds: string[]; context?: CasefileSignal[]
+  steps: { agent: string; label: string; text: string; at: number }[]
+  research?: { competitors?: CompetitorFindingRow[]; competitorStatus?: string; competitorError?: string; profile?: RegionProfileBrief; note?: string }
+  summary?: string | null; notes?: string | null; designedBy?: 'hermes' | 'katalog'; strategiNote?: string
+  dataRequests?: { what: string; why: string; programId: string | null }[]
+  programIds: string[]; programs: ProgramItem[]; updates: ProgramProposal[]; waiting: number
+}
+/** M9 Rencana Tahunan per wilayah */
+export interface RoadmapMoment { label: string; start: string; end: string; weight: number; big: boolean; prepFrom: string
+  factor: number; source: string; reason: string; estimate: boolean; local: boolean }
+export interface RoadmapRegion {
+  region: string; months: number; from: string; to: string; profileStatus?: string; religion?: string | null
+  dataRequest: { what: string; why: string } | null
+  columns: { key: string; label: string; moments: RoadmapMoment[]; programs: { id: string; title: string; status: string; start: string; end: string; casefileId?: string }[] }[]
+}
+export interface RoadmapState { regions: RoadmapRegion[]; asOf: string }
+/** M10 Tanya Tim */
+export interface TeamMessage {
+  id: string; role: 'user' | 'team'; by?: string; text: string; at: number
+  status?: 'berpikir' | 'selesai' | 'gagal'; agents?: string[]; agentIds?: string[]; region?: string | null; replyTo?: string
+  replies?: { agent: string; name: string; text: string }[]
+  proposal?: { title: string; idea?: string; region: string | null; signalIds?: string[] } | null
+  proposed?: { at: number; by: string; region: string; signals?: string[] }
+  missingData?: string[]; followUps?: string[]; sources?: string[]
+}
+export interface TeamThread { id: string; title: string; createdAt: number; updatedAt: number; messages: TeamMessage[] }
+export interface TeamChatState { threads: TeamThread[]; hermes: boolean }
+export interface CasefilesState { casefiles: Casefile[]; running: string[]; stages: Record<string, string>; focus?: 'promo' | 'semua'; focuses?: Record<string, string> }
 export interface MaterialAsset { id: string; channel: 'instagram' | 'facebook' | 'tiktok' | 'whatsapp' | null; group: 'sosmed' | 'cetak'
   label: string; width: number; height: number; url: string }
 export interface MaterialPost { status: 'draf' | 'terposting' | 'manual' | 'error'; caption: string; detail?: string | null; at?: number; postId?: string }
@@ -318,7 +370,10 @@ export interface DesignStyle {
   at?: number; ok?: boolean; reason?: string; source?: string; palette?: { hex: string; share: number }[]; font?: string | null
   typography?: string; layout?: string; motifs?: string; tone?: string; imagery?: string; summary?: string
 }
-export interface DesignState { style: DesignStyle; refs: { id: string; name: string; role: 'contoh' | 'logo' | null; createdAt?: number }[]; needsRefs: boolean }
+export interface DesignAsset { id: string; type: 'logo' | 'produk' | 'maskot' | 'elemen'; label: string; file: string; url: string
+  from: string; fromName: string; w: number; h: number; at: number }
+export interface DesignState { style: DesignStyle; refs: { id: string; name: string; role: 'contoh' | 'logo' | null; createdAt?: number }[]; needsRefs: boolean
+  assets?: DesignAsset[]; assetTypes?: Record<string, string>; vision?: boolean }
 /** M6c Finance (company method §10) */
 export interface PlanFinance {
   at: number; status: string
@@ -387,13 +442,19 @@ export interface ApprovalCard {
   targetMarginPct: number; maxDiscountPct: number; canApprove: boolean
 }
 export type OfficeEvent =
-  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState; google?: GoogleState }
+  | { type: 'snapshot'; campaigns: Campaign[]; agents: Record<string, { state: AgentState; campaignId: string | null; tool: string | null }>; events: OfficeEvent[]; sources?: SourceRecord[]; triggers?: { rules: TriggerRules; history: TriggerLogEntry[] }; intel?: IntelScan | null; readiness?: Readiness | Record<string, never>; research?: ResearchState; design?: DesignState; pdca?: PdcaState; analyst?: AnalystState; needs?: DataNeeds; programs?: ProgramsState; competitors?: CompetitorState; google?: GoogleState; casefiles?: CasefilesState; teamChat?: TeamChatState }
   | { type: 'competitors.updated'; competitors: CompetitorState }
   | { type: 'google.sync'; running: boolean; state?: GoogleState; progress?: GoogleProgress }
   | { type: 'programs.updated'; programs: ProgramsState }
+  | { type: 'casefile.updated'; casefile: Casefile }
+  | { type: 'teamchat.updated'; thread: TeamThread }
+  | { type: 'meeting.update'; agents: string[]; chatId: string; seconds: number }
+  | { type: 'meeting.say'; agentId: string; text: string }
+  | { type: 'office.reset'; scope: 'kerja' | 'total'; by: string }
+  | { type: 'profiles.updated'; region: string }
   | { type: 'program.execution'; programId: string; execution: ProgramExecution }
   | { type: 'program.materials'; programId: string; materials: ProgramMaterials }
-  | { type: 'agent.handoff'; from: string; to: string; programId: string }
+  | { type: 'agent.handoff'; from: string; to: string; programId?: string; casefileId?: string }
   | { type: 'archive.fetch'; agentId: string; what: string }
   | { type: 'problems.updated'; analyst: AnalystState }
   | { type: 'pdca.updated'; pdca: PdcaState }
@@ -439,8 +500,9 @@ export interface TerminalLog { id: string; time: string; text: string; tone?: 'i
 
 export interface DialogState {
   kind: 'character' | 'approval' | 'data-api' | 'data-log' | 'calendar' | 'warroom'
-      | 'strategy' | 'plan-queue' | 'design' | 'margin' | 'intel' | 'broadcast' | 'radar' | 'trigger' | null
+      | 'strategy' | 'plan-queue' | 'design' | 'margin' | 'intel' | 'broadcast' | 'radar' | 'trigger' | 'region-report' | 'roadmap' | 'team-chat' | 'reset' | 'settings' | null
   agentId?: string
+  casefileId?: string
   campaignId?: string
   tab?: 'api' | 'file' | 'log' | 'rak' | 'ready'
   view?: 'problems' | 'plan' | 'queue' | 'pdca'

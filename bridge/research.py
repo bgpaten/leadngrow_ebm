@@ -453,7 +453,7 @@ class Research:
             '"url": "tautan sumber", "date": "YYYY-MM-DD"}]}]}. Setiap temuan wajib punya url yang benar-benar kamu '
             "temukan. Tidak ada temuan = findings kosong. Jangan mengarang.")
         try:
-            out = await self.hermes.run(prompt, instructions)
+            out = await self.hermes.run(prompt, instructions, agent="scout")
         except HermesError as exc:
             await self.emit({"type": "log", "tone": "warn", "text": f"scout  {region}: web gagal ({exc})"})
             return {}
@@ -670,7 +670,7 @@ class Research:
                 f"Wilayah {plan['region']}. Perbaiki nama kampanye agar menarik dan buat hook 1 kalimat (maks 15 kata). "
                 f"Data: {json.dumps(brief, ensure_ascii=False)}",
                 "Kamu Lead Marketing F&B Indonesia. Jangan memanggil tool. Jangan ubah produk, tanggal, atau tujuan. "
-                'Balas HANYA JSON: {"campaigns": [{"id": "...", "name": "maks 60 karakter", "hook": "..."}]}.')
+                'Balas HANYA JSON: {"campaigns": [{"id": "...", "name": "maks 60 karakter", "hook": "..."}]}.', agent="strategi")
         except HermesError as exc:
             await self.emit({"type": "log", "tone": "warn", "text": f"strategi  nama kampanye pakai template ({exc})"})
             return

@@ -47,13 +47,14 @@ DEFAULT_RULES = {
     "productMinSharePct": 1.0,    # only products that matter (share of region omset in the base period)
     "newProductWeeks": 6, "newProductMaxSharePct": 0.3,
     "momentDays": 45, "momentMinWeight": 5,
+    "momentLeadBig": 60, "momentLeadSmall": 21, "momentBigWeight": 8,   # M9: start preparing per region this early
     "stockDaysResto": 14, "stockDaysGudang": 30, "expiryDays": 7,   # M7b stok menumpuk
     "targetMinDays": 7,           # proyeksi target: at least this many days of the month in the data
     "highPct": 25.0, "mediumPct": 15.0,
 }
 KIND_LABEL = {"ancaman_kompetitor": "Ancaman kompetitor", "resto_sakit": "Resto sakit", "target_bulanan": "Proyeksi target", "stok_menumpuk": "Stok menumpuk",
               "omset_turun": "Omset turun", "online_turun": "Penjualan online turun", "produk_lemah": "Produk melemah",
-              "produk_baru": "Produk baru belum naik", "peluang_momen": "Peluang momen"}
+              "produk_baru": "Produk baru belum naik", "peluang_momen": "Peluang momen", "usulan_chat": "Permintaan Bos"}
 SEV_RANK = {"tinggi": 0, "sedang": 1, "rendah": 2, "info": 3}
 HOUR_BANDS = [("pagi", 0, 11), ("siang", 11, 15), ("sore", 15, 18), ("malam", 18, 24)]
 
@@ -80,6 +81,8 @@ class Analyst:
         self._task: asyncio.Task | None = None
         self.programs: Any = None     # M7c: regenerates program suggestions after every scan
         self.competitors: Any = None  # M7d: competitor threats + research when a region gets a serious new problem
+        self.casefiles: Any = None    # M8: signals go to the region casefile instead of straight to the Bos
+        self.profiles: Any = None     # M9: moments weighted per region (profiles.py) -> one moment signal per region
         with store._lock, store._conn:
             store._conn.executescript(SCHEMA)
 
@@ -167,11 +170,20 @@ class Analyst:
         self.store.set_setting("analystLastRun", {"at": time.time(), "reason": reason, "found": len(found),
                                                   "dataTo": (found[0]["evidence"].get("to") if found else None)})
         await self.emit({"type": "problems.updated", "analyst": self.state()})
-        if self.competitors:
+        if self.casefiles:
+            # M8: Data only flags signals. Scout → Strategi + Finance → Desainer → Bos happens in the region casefile.
+            if self.programs and self.programs.tracker:
+                tr = await asyncio.to_thread(self.programs.tracker.update, self.problems())
+                changes["tracking"] = {k: [p["id"] for p in v] for k, v in tr.items()}
+                await self._tracking_events(tr)
+            changes["casefiles"] = self.casefiles.on_signals(self.problems(), reason or "sinyal baru")
+            if self.programs:
+                await self.emit({"type": "programs.updated", "programs": self.programs.state()})
+        elif self.competitors:
             started = self.competitors.on_problems(self.problems(), {p["id"] for p in changes["new"] + changes["relapsed"]})
             if started:
                 changes["competitorResearch"] = started
-        if self.programs:
+        if self.programs and not self.casefiles:
             if self.programs.tracker:                     # M7f: follow the chosen programs first — a program that just
                 tr = await asyncio.to_thread(self.programs.tracker.update, self.problems())   # ended frees its problem
                 changes["tracking"] = {k: [p["id"] for p in v] for k, v in tr.items()}
@@ -409,6 +421,8 @@ class Analyst:
             conn.close()
 
     def _moments(self, R: dict[str, float]) -> list[dict[str, Any]]:
+        if self.profiles and self.casefiles:
+            return self._region_moments(R)
         t = self.today()
         out = []
         for m in moments(t, t + timedelta(days=int(R["momentDays"]))):
@@ -420,6 +434,34 @@ class Analyst:
                                              "siapkan program sebelum momen ini.",
                                      impact=0, evidence={"moment": m["label"], "date": m["start"].isoformat(),
                                                          "estimate": m["estimate"]}))
+        return out
+
+    def _region_moments(self, R: dict[str, float]) -> list[dict[str, Any]]:
+        """M9 jalur otomatis: every region gets its own moment signals, weighted by its profile (Natal strong in Manado,
+        Ramadan strong in Muslim-majority regions). Big moments are prepared 60 days ahead, small ones 21 days."""
+        t = self.today()
+        regions = sorted({r["region"] for r in (self.readiness.cached().get("regions") or [])}) if self.readiness else []
+        out = []
+        for region in regions:
+            for m in self.profiles.weighted_moments(region, t, t + timedelta(days=int(R["momentLeadBig"]) + 1)):
+                if m["weight"] < R["momentMinWeight"] or m["kind"] == "gajian":
+                    continue
+                lead = int(R["momentLeadBig"] if m["weight"] >= R["momentBigWeight"] else R["momentLeadSmall"])
+                days_left = (m["start"] - t).days
+                if days_left > lead or days_left < 0:
+                    continue
+                f = m["factor"]
+                why = (f" · {'lebih kuat' if f['value'] > 1 else 'lebih lemah'} di {region} ×{f['value']:g} ({f['source']})"
+                       if f["value"] != 1 else "")
+                big = m["weight"] >= R["momentBigWeight"]
+                out.append(self._problem(
+                    "peluang_momen", f"momen:{okey(region)}:{m['key']}", region, 0, R, severity="sedang" if big else "rendah",
+                    title=f"Momen · {m['label']} di {region} ({fmt_date(m['start'].isoformat())})",
+                    summary=f"{days_left} hari lagi{' (tanggal perkiraan)' if m['estimate'] else ''}; bobot {m['weight']:g}{why}.",
+                    impact=0, evidence={"moment": m["label"], "momentKind": m["kind"], "date": m["start"].isoformat(),
+                                        "end": m["end"].isoformat(), "days": (m["end"] - m["start"]).days + 1,
+                                        "estimate": m["estimate"], "weight": m["weight"], "factor": f,
+                                        "objective": m.get("objective"), "local": bool(m.get("local"))}))
         return out
 
     @staticmethod

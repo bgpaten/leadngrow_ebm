@@ -1,6 +1,7 @@
 import { useOffice, AGENT_SEEDS } from './store'
 import { AGENT_FOR_STAGE, ROOM_FOR_STAGE, TRAY, WORKSPOTS, getRoom, BOSS_START } from './map'
 import { enqueue, isBusy, setCarrying, walkTo } from './movement'
+import { interrupt } from './leisure'
 import type { Campaign, CampaignStatus, Point } from './types'
 
 /**
@@ -19,6 +20,7 @@ const home = (agentId: string): Point => AGENT_SEEDS.find(a => a.id === agentId)
 const dropPoint = (stage: number): Point => stage === 6 ? TRAY : getRoom(ROOM_FOR_STAGE[stage] ?? 1).stand
 
 function carry(agentId: string, to: Point) {
+  interrupt(agentId)                      // M11: a folder to carry ends any break
   enqueue(agentId, async () => {
     setCarrying(agentId, true)
     await walkTo(agentId, to)
@@ -28,6 +30,7 @@ function carry(agentId: string, to: Point) {
 }
 
 function fetchFromTray(agentId: string) {
+  interrupt(agentId)
   enqueue(agentId, async () => {
     await walkTo(agentId, TRAY)
     setCarrying(agentId, true)
@@ -78,8 +81,9 @@ function fetchFromArchive(agentId: string, what: string) {
   const desk = WORKSPOTS[agentId] ?? home(agentId)
   const name = AGENT_SEEDS.find(a => a.id === agentId)?.name ?? agentId
   const data = s.agents.find(a => a.id === 'data')
-  if (agentId !== 'data' && data && data.state === 'idle' && !isBusy('data')) {
-    s.patchAgent('data', { speech: `Mengantar ${what} ke ${name}` })
+  if (agentId !== 'data' && data && data.state === 'idle' && (!isBusy('data') || data.activity)) {
+    interrupt('data')                     // Data leaves the billiard table to bring the folder
+    s.patchAgent('data', { speech: `Mengantar ${what} ke ${name}`, speechStatus: true })
     enqueue('data', async () => {
       await walkTo('data', shelf)
       setCarrying('data', true)
@@ -90,7 +94,8 @@ function fetchFromArchive(agentId: string, what: string) {
     })
     return
   }
-  s.patchAgent(agentId, { speech: `Mengambil ${what} di Ruang Arsip` })
+  interrupt(agentId)
+  s.patchAgent(agentId, { speech: `Mengambil ${what} di Ruang Arsip`, speechStatus: true })
   enqueue(agentId, async () => {
     await walkTo(agentId, shelf)
     setCarrying(agentId, true)
@@ -143,14 +148,16 @@ export function startChoreography(): () => void {
     }
     if (s.archiveFetch && s.archiveFetch !== prev.archiveFetch) fetchFromArchive(s.archiveFetch.agentId, s.archiveFetch.what)
     if (s.handoff && s.handoff !== prev.handoff) {       // program folder: one desk to the next
-      const to = WORKSPOTS[s.handoff.to]
-      if (to) carry(s.handoff.from, to)
+      const to = s.handoff.to === 'bos' ? TRAY : WORKSPOTS[s.handoff.to]   // M8: the region report lands on the Bos tray
+      if (to && s.handoff.from !== 'bos') carry(s.handoff.from, to)
+      else if (s.handoff.from === 'bos' && WORKSPOTS[s.handoff.to]) fetchFromTray(s.handoff.to)   // Revisi: Strategi fetches it back
     }
     if (s.agents !== prev.agents) {
       for (const a of s.agents) {
         const was = prev.agents.find(p => p.id === a.id)
         const busy = (st?: string) => st === 'working' || st === 'thinking'
         if (busy(a.state) && !busy(was?.state)) {
+          interrupt(a.id)                   // work wins over any break
           const spot = WORKSPOTS[a.id]
           if (spot) enqueue(a.id, () => walkTo(a.id, spot))
         } else if (a.state === 'idle' && busy(was?.state)) {

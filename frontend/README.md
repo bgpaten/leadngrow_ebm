@@ -2,9 +2,9 @@
 
 > **Status M0 (22 Nov 2026):** render kini **3D WebGL (React Three Fiber)** dengan kamera ortografis
 > isometrik — bukan lagi DOM 2.5D. Bagian di bawah yang membahas `isoProject`, `Scene.tsx`, `Furniture.tsx`
-> sudah usang; file tersebut diarsipkan di `frontend/_legacy-2d/`. Layout tunggal: `src/game/map.ts`;
+> sudah usang dan sudah dihapus. Layout tunggal: `src/game/map.ts`;
 > scene: `src/game3d/` (`Scene3D`, `Rooms3D`, `Agents3D`, `world.ts`, `materials.ts`). Lihat
-> `../PLAN-VIRTUAL-OFFICE-3D.md`.
+> `../docs/PLAN-VIRTUAL-OFFICE-3D.md`.
 
 
 Frontend bergaya **command-center cyberpunk 2.5D isometrik**: dark navy + neon

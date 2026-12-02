@@ -60,7 +60,10 @@ def _signatures(form: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 # --------------------------------------------------------------------------- model
 def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | None,
-                  siblings: list[dict[str, Any]]) -> dict[str, Any]:
+                  siblings: list[dict[str, Any]], casefile: dict[str, Any] | None = None,
+                  signals: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """casefile/signals: M8 programs come from a region report — all the signals they answer, the team's idea and
+    reasoning, the region context from Scout, and the Bos decisions (ACC / revisi) are printed too."""
     form = company_form(store, prog.get("region"))
     e = (problem or {}).get("evidence") or {}
     d = (problem or {}).get("diagnosis") or {}
@@ -102,14 +105,41 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
             "rows": [[f["competitor"], f["item"], rp(f.get("price")) if f.get("price") else "-", f.get("promo") or "-",
                       f.get("date") or "-", f["url"]] for f in prog["competitors"]],
             "widths": [1.3, 1.8, 1, 2, 1, 2.6]}})
-    sections.append({"heading": "Alternatif yang dipertimbangkan", "table": {
-        "headers": ["#", "Program", "Manfaat", "Biaya", "Bersih", "Layak", "Status"],
-        "rows": [[s["rank"], s["kindLabel"], rp(s["projection"]["benefit"]), rp(s["cost"]["total"]), rp(s["projection"]["net"]),
-                  "ya" if s["feasible"] else "tidak", s["status"]] for s in siblings],
-        "widths": [0.4, 2.6, 1.3, 1.2, 1.3, 0.8, 1.3]}})
-    sections.append({"heading": f"Program: {prog['kindLabel']}", "kv": [
+    if casefile is not None:
+        more = [x for x in (signals or []) if x.get("id") != (problem or {}).get("id")]
+        if more:
+            sections.append({"heading": "   Sinyal lain yang ikut dijawab", "list": [f"{x['title']} — {x.get('summary', '')}" for x in more]})
+        idea = [(k, v) for k, v in [("Pendekatan", prog.get("idea")), ("Alasan", prog.get("why")),
+                                    ("Tema materi", prog.get("theme")),
+                                    ("Resto", ", ".join(prog.get("outlets") or []) or "seluruh wilayah"),
+                                    ("Disusun oleh", "Strategi + Finance (AI)" if prog.get("freeform") else "Strategi + Finance (katalog)")] if v]
+        sections.append({"heading": "Rancangan tim", "kv": idea})
+        pf = (casefile.get("research") or {}).get("profile") or {}
+        ctx = []
+        if pf.get("religion"):
+            ctx.append(("Penduduk", f"mayoritas {pf['religion']}" + (f" ({pf['religionNote']})" if pf.get("religionNote") else "")))
+        top = sorted(pf.get("topMoments") or [], key=lambda m: -m["weight"])[:4]
+        if top:
+            ctx.append(("Momen terkuat", "; ".join(f"{m['label']} {tgl(m['start'])}" + (f" ×{m['factor']:g}" if m["factor"] != 1 else "") for m in top)))
+        if not pf.get("researched"):
+            ctx.append(("Catatan", "profil wilayah belum diriset — kekuatan momen memakai rata-rata nasional"))
+        if ctx:
+            sections.append({"heading": "Konteks wilayah (Scout)", "kv": ctx})
+        alts = prog.get("alternatives") or []
+        if alts:
+            sections.append({"heading": "   Alternatif yang dipertimbangkan", "table": {
+                "headers": ["Program", "Manfaat bersih"], "rows": [[a["title"], rp(a.get("net"))] for a in alts], "widths": [5, 2]}})
+    else:
+        sections.append({"heading": "Alternatif yang dipertimbangkan", "table": {
+            "headers": ["#", "Program", "Manfaat", "Biaya", "Bersih", "Layak", "Status"],
+            "rows": [[s["rank"], s["kindLabel"], rp(s["projection"]["benefit"]), rp(s["cost"]["total"]), rp(s["projection"]["net"]),
+                      "ya" if s["feasible"] else "tidak", s["status"]] for s in siblings],
+            "widths": [0.4, 2.6, 1.3, 1.2, 1.3, 0.8, 1.3]}})
+    status = {"disusun": "sedang disusun tim", "diajukan": "diajukan, menunggu keputusan Bos", "dipilih": "di-ACC Bos"}.get(prog["status"], prog["status"])
+    sections.append({"heading": f"Program: {prog['title'] if casefile is not None else prog['kindLabel']}", "kv": [
         ("Tujuan", prog["goal"]["text"]), ("Periode", f"{tgl(prog['start'])} – {tgl(prog['end'])} ({prog['durationDays']} hari)"),
-        ("Status", prog["status"] + (f" oleh {prog['decision']['by']}" if prog.get("decision") else ""))],
+        ("Status", status + (f" oleh {prog['decision']['by']}" if prog.get("decision") else "")),
+        *([("Riwayat revisi", " -> ".join(f'"{r["notes"]}"' for r in prog["revisions"]))] if prog.get("revisions") else [])],
         "list": prog["actions"]})
     sections.append({"heading": "Perhitungan", "table": {
         "headers": ["Pos biaya", "Jml", "Harga satuan", "Total", "Sumber angka"],
@@ -123,7 +153,18 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
                ("Kelayakan", "layak" if prog["feasible"] else "; ".join(prog["flags"]))]})
     sections.append({"heading": "   Asumsi & sumber angka", "table": {
         "headers": ["Asumsi", "Sumber"], "rows": [[a["text"], a["source"]] for a in prog["assumptions"]], "widths": [4, 3]}})
-    need = [*((problem or {}).get("dataGaps") or []), *(prog.get("dataGaps") or [])]
+    if prog.get("priceEstimates"):
+        sections.append({"heading": "   Riset harga pasar (Scout)", "paras": [
+            "Harga berikut tidak ada di arsip perusahaan; Scout mencarinya di internet. Angka dipakai sebagai perkiraan "
+            "(median penawaran) dan perlu dikonfirmasi ke pemasok."], "table": {
+            "headers": ["Barang / jasa", "Perkiraan", "Rentang", "Penawaran (sumber)"],
+            "rows": [[e["item"], f"{rp(e['price'])} {e['unit']}", f"{rp(e['low'])} – {rp(e['high'])}",
+                      "; ".join(f"{o['seller'] or 'toko'} {rp(o['price'])} {o['url']}" for o in e["offers"][:3])]
+                     for e in prog["priceEstimates"]],
+            "widths": [1.8, 1.4, 1.4, 4]}})
+    need = [*((problem or {}).get("dataGaps") or []), *(prog.get("dataGaps") or []),
+            *({"need": f"Harga/biaya: {m}", "why": "pos biaya ini belum ada di arsip, jadi belum dihitung", "how": "isi lewat Pusat Data"}
+              for m in prog.get("missingData") or [])]
     need = [g for i, g in enumerate(need) if g not in need[:i]]
     if need:
         sections.append({"heading": "Agar lebih tepat, dibutuhkan data", "paras": [
@@ -150,12 +191,14 @@ def program_model(store: Store, prog: dict[str, Any], problem: dict[str, Any] | 
     sections.append({"heading": "Pemantauan", "paras": [
         f"Indikator: {prog['goal']['metric'] or '-'}. Dicek otomatis oleh Analis setiap ada data baru; bila proyeksi tidak "
         "mencapai tujuan pada tenggat, Analis mengusulkan pembaruan program kepada Bos."]})
+    kind_label = prog["title"].split(" · ")[0] if casefile is not None else prog["kindLabel"]
     return {"kind": "program", "title": "FORMULIR PENGAJUAN PROGRAM", "file": f"program-{prog['id']}",
             "header": [("Nama Pemohon", form["requester"]), ("Jabatan", form["title"]), ("Divisi", "Marketing"),
                        ("Tanggal Pengajuan", tgl(date.today().isoformat())), ("Tanggal Mulai", tgl(prog["start"])),
                        ("Tanggal Selesai", tgl(prog["end"]))],
-            "job": [("JENIS PEKERJAAN", prog["kindLabel"].upper()), ("PERIODE", f"{tgl(prog['start'])} – {tgl(prog['end'])}"),
-                    ("UNTUK KEPERLUAN", prog["problemTitle"]), ("WILAYAH / RESTO", prog["title"].split(" · ", 1)[-1])],
+            "job": [("JENIS PEKERJAAN", kind_label.upper()), ("PERIODE", f"{tgl(prog['start'])} – {tgl(prog['end'])}"),
+                    ("UNTUK KEPERLUAN", prog["problemTitle"]),
+                    ("WILAYAH / RESTO", f"Wilayah {prog.get('region')}" if casefile is not None else prog["title"].split(" · ", 1)[-1])],
             "sections": sections, "signatures": _signatures(form)}
 
 

@@ -110,7 +110,7 @@ class Librarian:
                  "'Harga Beli' bukan harga jual dan bukan HPP resmi. Balas HANYA JSON: {\"type\": \"salah satu jenis di atas atau skip\", "
                  "\"headerRow\": nomor baris judul kolom, \"columns\": {\"judul kolom persis di sheet\": \"kolom baku\"}, "
                  "\"regions\": [\"wilayah bila tidak ada kolom Wilayah, dari nama berkas/sheet\"], \"reason\": \"1 kalimat\"}.")
-        out = await self.hermes.run(prompt, instr)
+        out = await self.hermes.run(prompt, instr, agent="data")
         data = extract_json(out)
         if not isinstance(data, dict):
             raise HermesError("jawaban pustakawan bukan JSON")

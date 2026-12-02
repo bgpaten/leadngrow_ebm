@@ -44,6 +44,7 @@ class Sources:
     def __init__(self, store: Store, pipeline: Pipeline, emit: Emit, upload_dir: Path | None = None):
         self.store = store
         self.pipeline = pipeline
+        self.vision: Any = None          # bridge/vision.py — reads pictures directly when Hermes cannot
         self.emit = emit
         self.upload_dir = upload_dir or Path("uploads")
         self.triggers: Any = None  # set by app
@@ -174,12 +175,18 @@ class Sources:
             path = (self.upload_dir / f"{src['id']}{ext}").resolve()
             path.write_bytes(base64.b64decode(content_b64))
             src["path"] = str(path)
-            if self.pipeline.hermes.enabled:
+            is_image = path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+            if is_image:          # every picture is also a design reference for the Desainer (the Bos can change it)
+                src["designRole"] = "logo" if "logo" in filename.lower() else "contoh"
+                src["designRoleBy"] = "auto"
+            if self.pipeline.hermes.enabled or (is_image and self.vision is not None and self.vision.enabled):
                 src["status"] = "extracting"
                 pub = await self._save(src)
                 self._background(self._extract_then_trigger(src["id"]))
                 return pub
         pub = await self._save(src)
+        if src.get("designRole") and self.design:
+            self.design.request_refresh()
         if res["status"] == "parsed" and res["kind"] == "table" and self.triggers:
             self._background(self.triggers.on_data_changed(src))
         return pub
@@ -208,8 +215,13 @@ class Sources:
             await self.extract(sid)
         except Exception as exc:  # noqa: BLE001 — already reported on the source
             log.warning("extract %s: %s", sid, exc)
+            src = self.store.get_source(sid)
+            if src and src.get("designRole") and self.design:
+                self.design.request_refresh()       # OCR failed, the picture still teaches the Desainer
             return
         src = self.store.get_source(sid)
+        if src and (src.get("designRole") or src.get("designRoleBy")) and self.design:
+            self.design.request_refresh()           # style + cut-outs (also drops a picture the OCR found is no design)
         if src and self.triggers:
             await self.triggers.on_data_changed(src)
 
@@ -223,6 +235,8 @@ class Sources:
         src["status"] = "extracting"
         await self._save(src)
         await self.pipeline._agent("data", "thinking", None, "hermes:ocr")
+        if is_image and self.vision is not None and self.vision.enabled:
+            return await self._extract_vision(src, Path(path))
         prompt = (f"Ekstrak data dari {'gambar' if is_image else 'dokumen'} lokal ini: {path}\n"
                   "Cari tabel produk / penjualan / stok (misal nota, laporan, flyer kompetitor).")
         instructions = (
@@ -234,7 +248,7 @@ class Sources:
             "Jika tidak ada tabel, rows = [] dan jelaskan di summary."
         )
         try:
-            out = await self.pipeline.hermes.run(prompt, instructions)
+            out = await self.pipeline.hermes.run(prompt, instructions, agent="data")
             data = extract_json(out) or {}
             rows = [r for r in data.get("rows") or [] if isinstance(r, dict)]
             cols = [str(c) for c in data.get("columns") or []] or sorted({k for r in rows for k in r})
@@ -253,6 +267,42 @@ class Sources:
             await self.emit({"type": "log", "tone": "err", "text": f"ocr  {src['name']} gagal: {exc}"})
             await self._save(src)
             raise
+        finally:
+            await self.pipeline._agent("data", "idle", None, None)
+        return await self._save(src)
+
+    async def _extract_vision(self, src: dict[str, Any], path: Path) -> dict[str, Any]:
+        """OCR through a vision model (Hermes profile has no vision tool): the picture goes straight to the model."""
+        from .vision import VisionError
+        prompt = ("Kamu mesin OCR. Baca gambar ini (nota, laporan, daftar menu/harga, flyer). Bila ada tabel atau daftar "
+                  "produk dengan angka, salin persis. Balas HANYA JSON: {\"columns\": [\"nama kolom\"], "
+                  "\"rows\": [{\"kolom\": \"nilai\"}], \"summary\": \"1 kalimat isi gambar\"}. Angka persis seperti di gambar; "
+                  "jangan mengarang. Daftar menu: kolom Produk, Harga (dan Kategori bila ada). Tanpa tabel: rows = []. "
+                  "Tambahkan \"design\": \"contoh\" bila gambar ini materi promosi bergaya merek (flyer, poster, banner, "
+                  "unggahan sosmed, daftar menu berdesain), \"logo\" bila isinya hanya logo, \"bukan\" bila nota, laporan, "
+                  "tangkapan layar tabel, atau foto biasa.")
+        try:
+            data = await self.vision.ask_json(path, prompt)
+            rows = [r for r in data.get("rows") or [] if isinstance(r, dict)]
+            cols = [str(c) for c in data.get("columns") or []] or sorted({k for r in rows for k in r})
+            norm = normalize(rows, cols)
+            src.update(kind="table" if rows else "document", ocr=True, ocrBy="vision", rows=len(rows), columns=cols,
+                       preview=rows[:5], mapping=norm["mapping"], missing=norm["missing"],
+                       schemaAccuracy=norm["schemaAccuracy"], items=norm["items"],
+                       status="parsed" if rows else "needs_ocr", lastSync=time.time(), lastError=None,
+                       note=str(data.get("summary") or "")[:300] or ("Tidak ada tabel/angka di gambar ini." if not rows else None))
+            kind = str(data.get("design") or "").strip().lower()
+            if src.get("designRoleBy") != "bos" and kind in ("contoh", "logo", "bukan"):
+                src.update(designRole=None if kind == "bukan" else kind, designRoleBy="auto")
+            await self.emit({"type": "log", "tone": "ok" if rows else "warn",
+                             "text": f"ocr  {src['name']} · {len(rows)} baris (model vision)"})
+            if rows and self.shelver:
+                src.update(await asyncio.to_thread(self._ocr_prices, src["id"], src["name"], rows, cols, data.get("summary")))
+        except VisionError as exc:
+            src.update(status="needs_ocr", lastError=str(exc)[:200], note="OCR gagal — coba Ekstrak ulang")
+            await self.emit({"type": "log", "tone": "err", "text": f"ocr  {src['name']} gagal: {exc}"})
+            await self._save(src)
+            raise HermesError(str(exc)) from exc
         finally:
             await self.pipeline._agent("data", "idle", None, None)
         return await self._save(src)
@@ -315,7 +365,7 @@ class Sources:
         await asyncio.to_thread(purge)
         await self.emit({"type": "source.deleted", "sourceId": sid})
         if src.get("designRole") and self.design:
-            await self.design.refs_changed()
+            self.design.request_refresh(delay=0.5)
         if self.triggers:
             await self.triggers.on_data_changed(None)
 
