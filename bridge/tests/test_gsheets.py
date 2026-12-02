@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import date
 from pathlib import Path
@@ -192,6 +193,11 @@ class GoogleSyncTest(ResearchBase):
         self.events.append(ev)
 
     def test_rekap_and_resto_files_reach_the_analyst(self):
+        strftime = time.strftime
+        patcher = mock.patch("bridge.gsheets.time.strftime",
+                             side_effect=lambda fmt, *args: "2026-11" if fmt == "%Y-%m" else strftime(fmt, *args))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         res = asyncio.run(self.gs.run("tes"))
         self.assertNotIn("error", res)
         self.assertEqual((res["read"], res["failed"]), (2, 0))
